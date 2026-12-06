@@ -484,14 +484,25 @@
     await _renderProgress(_progressData);
   }
 
+  // Helper: get valid chapter for local series, falling back to first available
+  function getValidChapter(progChapter) {
+    if (!isLocal || !chapters.length) return progChapter;
+    const exists = chapters.some(c => String(c.number) === String(progChapter));
+    if (exists) return progChapter;
+    // Fallback to first downloaded chapter
+    const first = chapters.find(c => c.is_downloaded);
+    return first ? String(first.number) : String(chapters[0].number);
+  }
+
   async function _renderProgress(prog) {
-    if (currentChapterSpan) currentChapterSpan.textContent = prog.chapter;
+    const validChapter = getValidChapter(prog.chapter);
+    if (currentChapterSpan) currentChapterSpan.textContent = validChapter;
 
     if (type === 'anime') {
       const savedTime = parseInt(prog.progress) || 0;
       if (isLocal) {
         try {
-          const durData = await api.get(`/api/video-duration/anime/${id}/${prog.chapter}`).catch(() => null);
+          const durData = await api.get(`/api/video-duration/anime/${id}/${validChapter}`).catch(() => null);
           if (durData) {
             const { duration } = durData;
             if (duration > 0) {
@@ -503,9 +514,7 @@
           }
         } catch (e) { console.warn(e); }
       } else if (chapters.length) {
-        // Remoto (iframe): el tiempo exacto no es accesible cross-origin.
-        // El progreso real es el capítulo en curso sobre el total de la serie.
-        const idx = chapters.findIndex(c => String(c.number) === String(prog.chapter));
+        const idx = chapters.findIndex(c => String(c.number) === String(validChapter));
         if (idx >= 0) {
           const pct = Math.round(((idx + 1) / chapters.length) * 100);
           if (progressPercentSpan) progressPercentSpan.textContent = `${pct}%`;
@@ -520,10 +529,8 @@
     } else {
       const savedIndex = parseInt(prog.progress) || 0;
       if (isLocal) {
-        // total = número de imágenes del capítulo actual (no de capítulos de la serie)
-        const total = await getTotalImagesInChapter(prog.chapter);
+        const total = await getTotalImagesInChapter(validChapter);
         if (total > 1) {
-          // Proteger contra división por cero cuando total - 1 = 0
           const pct = Math.min(100, Math.round((savedIndex / (total - 1)) * 100));
           if (progressPercentSpan) progressPercentSpan.textContent = `${pct}%`;
           if (progressBarFill)     progressBarFill.style.width     = `${pct}%`;

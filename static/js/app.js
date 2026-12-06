@@ -1109,6 +1109,9 @@
     }
   });
 
+  // Export observeCovers for Vue components (lazy image loading)
+  window.observeCovers = observeCovers;
+
   // ── Inicializar en Biblioteca por defecto ─────────────────────────────
   const initialTab = new URLSearchParams(location.search).get('tab');
   setActiveTab(['anime', 'manga', 'library'].includes(initialTab) ? initialTab : 'library');
