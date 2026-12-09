@@ -65,9 +65,72 @@
       <div id="manga-results" class="media-grid"></div>
     </div>
 
-    <!-- ── Library panel (Vue) ──────────────────────────────────────── -->
+    <!-- ── Library panel ────────────────────────────────────────────── -->
     <div id="library-panel" class="content-panel">
-      <!-- Template will be rendered by Vue -->
+
+      <!-- Header -->
+      <div class="lib-header">
+        <div>
+          <h1 class="lib-title">Biblioteca</h1>
+          <p class="lib-subtitle">Series descargadas en tu disco</p>
+        </div>
+        <span id="library-count" class="lib-count"></span>
+      </div>
+
+      <!-- Search + filters -->
+      <div class="lib-controls">
+
+        <div class="lib-search-wrap">
+          <i class="fas fa-search lib-search-icon"></i>
+          <input type="text" id="library-search-input"
+            placeholder="Filtrar series…"
+            class="input-field lib-search-input">
+        </div>
+
+        <div id="library-status-filters" class="lib-filter-group">
+          <button class="lib-filter active" data-filter="all">
+            <span class="lf-dot lf-dot--all"></span>Todas
+          </button>
+          <button class="lib-filter" data-filter="watching">
+            <span class="lf-dot lf-dot--watching"></span>Mirando
+          </button>
+          <button class="lib-filter" data-filter="completed">
+            <span class="lf-dot lf-dot--completed"></span>Visto
+          </button>
+          <button class="lib-filter" data-filter="pending">
+            <span class="lf-dot lf-dot--pending"></span>Pendiente
+          </button>
+          <button class="lib-filter lf-none" data-filter="none">Sin etiqueta</button>
+        </div>
+
+        <div id="library-type-filters" class="lib-filter-group">
+          <button class="lib-filter type-filter active" data-type-filter="all">
+            <i class="fas fa-layer-group type-filter-icon"></i>Todo
+          </button>
+          <button class="lib-filter type-filter" data-type-filter="anime">
+            <i class="fas fa-film type-filter-icon"></i>Anime
+          </button>
+          <button class="lib-filter type-filter" data-type-filter="manga">
+            <i class="fas fa-book-open type-filter-icon"></i>Manga
+          </button>
+        </div>
+
+      </div>
+
+      <!-- Continue watching -->
+      <div id="recent-section" class="recent-section hidden">
+        <h2 class="recent-title">
+          <i class="fas fa-clock"></i> Continuar viendo
+        </h2>
+        <div id="recent-list" class="recent-grid"></div>
+      </div>
+
+      <div id="library-results" class="media-grid">
+        <div class="empty-state">
+          <i class="fas fa-folder-open"></i>
+          <p>Tu biblioteca está vacía</p>
+        </div>
+      </div>
     </div>
 
   </div>
@@ -87,42 +150,4 @@
 
 {% block extra_scripts %}
 <script src="{{ url_for('static', path=bundles.get('js_index', 'js/app.js')) }}"></script>
-<script defer>
-  // Pass server-side data to Vue library panel
-  // Use 'load' event to ensure deferred scripts (Vue components) are ready
-  window.addEventListener('load', () => {
-    if (window.Vue && window.LibraryPanel) {
-      // Fetch initial library data
-      fetch('/api/library')
-        .then(r => r.json())
-        .then(libData => {
-          return fetch('/api/library/status').then(r => r.json().catch(() => ({})))
-            .then(statusData => ({ libData, statusData }));
-        })
-        .then(({ libData, statusData }) => {
-          const app = Vue.createApp(window.LibraryPanel);
-          app.component('LibraryCard', window.LibraryCard);
-          app.component('RecentCard', window.RecentCard);
-          app.component('StatusPopup', window.StatusPopup);
-          app.component('SchedulePopup', window.SchedulePopup);
-          const vm = app.mount('#library-panel');
-          
-          // Expose for external access (e.g., from app.js realtime events)
-          window.VueLibraryPanel = vm;
-          
-          // Set initial data (Vue 3 proxy unwraps refs automatically)
-          vm.items = libData.items || [];
-          vm.statuses = statusData || {};
-          vm.recent = libData.recent || [];
-          // Animate cards after Vue updates DOM
-          Vue.nextTick(() => {
-            if (window.animateCards) window.animateCards('#library-panel .media-grid');
-          })
-        })
-        .catch(err => console.error('Failed to init Vue library panel:', err));
-    } else {
-      console.error('Vue or LibraryPanel not ready:', { Vue: !!window.Vue, LibraryPanel: !!window.LibraryPanel });
-    }
-  });
-</script>
 {% endblock %}

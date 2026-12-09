@@ -36,7 +36,7 @@ CSS_BUNDLES = {
 
 # ── JS bundles ────────────────────────────────────────────────────────────
 JS_BUNDLES = {
-    "index":    ["base.js", "toast.js", "confirm.js", "queue-indicator.js", "scraper-health.js", "notifications.js", "app.js", "vue-library-panel.js"],
+    "index":    ["base.js", "toast.js", "confirm.js", "queue-indicator.js", "scraper-health.js", "notifications.js", "app.js"],
     "serie":    ["base.js", "toast.js", "confirm.js", "queue-indicator.js", "scraper-health.js", "notifications.js", "serie.js"],
     "reader":   ["base.js", "reader.js"],
     "settings": ["base.js", "toast.js", "confirm.js", "queue-indicator.js", "notifications.js", "settings.js"],
