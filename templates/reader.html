@@ -17,24 +17,24 @@
     </div>
   </div>
 
-  <!-- Back button -->
-  <button id="back-to-serie" class="reader-ui">
-    <i class="fas fa-arrow-left"></i> Volver
+  <!-- Back button (manga; el reproductor tiene el suyo en la barra superior) -->
+  <button id="back-to-serie" class="reader-ui" type="button" aria-label="Volver a la serie">
+    <i class="fas fa-arrow-left" aria-hidden="true"></i> Volver
   </button>
 
-  <!-- Fullscreen toggle -->
-  <button id="fullscreen-btn" class="reader-ui" title="Pantalla completa (F)">
-    <i class="fas fa-expand"></i>
+  <!-- Fullscreen toggle (manga) -->
+  <button id="fullscreen-btn" class="reader-ui" type="button" title="Pantalla completa (F)" aria-label="Pantalla completa">
+    <i class="fas fa-expand" aria-hidden="true"></i>
   </button>
 
   <!-- Nav controls (manga) -->
-  <div class="controls-bar reader-ui" id="controls">
-    <button class="nav-btn" id="prev-btn" title="Capítulo anterior">
-      <i class="fas fa-chevron-left"></i>
+  <div class="controls-bar reader-ui" id="controls" aria-label="Controles de lectura">
+    <button class="nav-btn" id="prev-btn" type="button" title="Capítulo anterior" aria-label="Capítulo anterior">
+      <i class="fas fa-chevron-left" aria-hidden="true"></i>
     </button>
-    <span id="chapter-label">Cap. <strong id="current-chapter-num">—</strong></span>
-    <button class="nav-btn" id="next-btn" title="Capítulo siguiente">
-      <i class="fas fa-chevron-right"></i>
+    <span id="chapter-label" aria-live="polite">Cap. <strong id="current-chapter-num">—</strong></span>
+    <button class="nav-btn" id="next-btn" type="button" title="Capítulo siguiente" aria-label="Capítulo siguiente">
+      <i class="fas fa-chevron-right" aria-hidden="true"></i>
     </button>
   </div>
 

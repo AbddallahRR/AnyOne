@@ -55,6 +55,14 @@
     <i class="fas fa-clock" aria-hidden="true"></i>
     <span class="bn-label">Horario</span>
   </a>
+  <button type="button" class="bn-item" data-activity-toggle aria-label="Actividad" aria-controls="activity-panel" aria-expanded="false">
+    <i class="fas fa-inbox" aria-hidden="true"></i>
+    <span class="bn-label">Actividad</span>
+  </button>
+  <a href="/settings" class="bn-item{% if active == 'settings' %} active{% endif %}"{% if active == 'settings' %} aria-current="page"{% endif %}>
+    <i aria-hidden="true">&#9881;</i>
+    <span class="bn-label">Ajustes</span>
+  </a>
 </nav>
 
 <!-- ── Panel unificado: Descargas + Notificaciones ── -->
