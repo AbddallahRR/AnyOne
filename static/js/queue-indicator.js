@@ -107,6 +107,7 @@
     popupOpen = true;
     panel.classList.add('open');
     panel.setAttribute('aria-hidden', 'false');
+    if (downloadBtn) downloadBtn.setAttribute('aria-expanded', 'true');
     // Refresca las notificaciones de capítulos al abrir, sin recargar la página.
     window.Notifications?.refresh();
     const target = document.getElementById(
@@ -119,6 +120,7 @@
     popupOpen = false;
     panel.classList.remove('open');
     panel.setAttribute('aria-hidden', 'true');
+    if (downloadBtn) downloadBtn.setAttribute('aria-expanded', 'false');
   }
 
   function truncate(str, max = 28) {

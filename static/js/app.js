@@ -583,6 +583,13 @@
 
   // [OPT-5] _initLibraryControls se llama una sola vez (desde loadLibrary)
   // sin necesidad de guards dataset.bound
+  function _syncFilterPressed(group) {
+    if (!group) return;
+    group.querySelectorAll('.lib-filter').forEach(btn => {
+      btn.setAttribute('aria-pressed', btn.classList.contains('active') ? 'true' : 'false');
+    });
+  }
+
   function _initLibraryControls() {
     // Búsqueda local con debounce para no re-renderizar en cada tecla
     const searchInput = document.getElementById('library-search-input');
@@ -604,10 +611,11 @@
         const btn = e.target.closest('.lib-filter');
         if (!btn) return;
         _libraryFilter = btn.dataset.filter;
-        filtersBar.querySelectorAll('.lib-filter').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        filtersBar.querySelectorAll('.lib-filter').forEach(b => b.classList.toggle('active', b === btn));
+        _syncFilterPressed(filtersBar);
         applyLibraryView();
       });
+      _syncFilterPressed(filtersBar);
     }
 
     // Event delegation para filtros de tipo
@@ -617,10 +625,11 @@
         const btn = e.target.closest('.type-filter');
         if (!btn) return;
         _libraryTypeFilter = btn.dataset.typeFilter;
-        typeFiltersBar.querySelectorAll('.type-filter').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        typeFiltersBar.querySelectorAll('.type-filter').forEach(b => b.classList.toggle('active', b === btn));
+        _syncFilterPressed(typeFiltersBar);
         applyLibraryView();
       });
+      _syncFilterPressed(typeFiltersBar);
     }
   }
 

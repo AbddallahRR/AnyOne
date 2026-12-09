@@ -19,12 +19,14 @@
     <div id="anime-panel" class="content-panel hidden">
       <div class="card search-card">
         <div class="search-bar-row">
-          <select id="anime-source" class="input-field search-source-select">
+          <label class="sr-only" for="anime-source">Fuente de anime</label>
+          <select id="anime-source" class="input-field search-source-select" aria-label="Fuente de anime">
           </select>
           <div class="search-input-group">
-            <input type="text" id="anime-search-input" placeholder="Buscar anime… (ej: one piece)" class="input-field search-input">
-            <button id="anime-search-btn" class="btn-primary"><i class="fas fa-search"></i><span class="btn-label"> Buscar</span></button>
-            <button id="anime-refresh-btn" class="btn-ghost" title="Forzar actualización"><i class="fas fa-rotate-right"></i></button>
+            <label class="sr-only" for="anime-search-input">Buscar anime</label>
+            <input type="text" id="anime-search-input" placeholder="Buscar anime… (ej: one piece)" class="input-field search-input" aria-label="Buscar anime">
+            <button id="anime-search-btn" class="btn-primary" type="button" aria-label="Buscar anime"><i class="fas fa-search" aria-hidden="true"></i><span class="btn-label"> Buscar</span></button>
+            <button id="anime-refresh-btn" class="btn-ghost" type="button" title="Forzar actualización" aria-label="Forzar actualización"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>
           </div>
         </div>
       </div>
@@ -44,12 +46,14 @@
     <div id="manga-panel" class="content-panel hidden">
       <div class="card search-card">
         <div class="search-bar-row">
-          <select id="manga-source" class="input-field search-source-select">
+          <label class="sr-only" for="manga-source">Fuente de manga</label>
+          <select id="manga-source" class="input-field search-source-select" aria-label="Fuente de manga">
           </select>
           <div class="search-input-group">
-            <input type="text" id="manga-search-input" placeholder="Buscar manga… (ej: solo leveling)" class="input-field search-input">
-            <button id="manga-search-btn" class="btn-primary"><i class="fas fa-search"></i><span class="btn-label"> Buscar</span></button>
-            <button id="manga-refresh-btn" class="btn-ghost" title="Forzar actualización"><i class="fas fa-rotate-right"></i></button>
+            <label class="sr-only" for="manga-search-input">Buscar manga</label>
+            <input type="text" id="manga-search-input" placeholder="Buscar manga… (ej: solo leveling)" class="input-field search-input" aria-label="Buscar manga">
+            <button id="manga-search-btn" class="btn-primary" type="button" aria-label="Buscar manga"><i class="fas fa-search" aria-hidden="true"></i><span class="btn-label"> Buscar</span></button>
+            <button id="manga-refresh-btn" class="btn-ghost" type="button" title="Forzar actualización" aria-label="Forzar actualización"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>
           </div>
         </div>
       </div>
@@ -81,37 +85,39 @@
       <div class="lib-controls">
 
         <div class="lib-search-wrap">
-          <i class="fas fa-search lib-search-icon"></i>
+          <i class="fas fa-search lib-search-icon" aria-hidden="true"></i>
+          <label class="sr-only" for="library-search-input">Filtrar biblioteca</label>
           <input type="text" id="library-search-input"
             placeholder="Filtrar series…"
-            class="input-field lib-search-input">
+            class="input-field lib-search-input"
+            aria-label="Filtrar biblioteca">
         </div>
 
-        <div id="library-status-filters" class="lib-filter-group">
-          <button class="lib-filter active" data-filter="all">
-            <span class="lf-dot lf-dot--all"></span>Todas
+        <div id="library-status-filters" class="lib-filter-group" role="group" aria-label="Filtrar por estado">
+          <button type="button" class="lib-filter active" data-filter="all" aria-pressed="true">
+            <span class="lf-dot lf-dot--all" aria-hidden="true"></span>Todas
           </button>
-          <button class="lib-filter" data-filter="watching">
-            <span class="lf-dot lf-dot--watching"></span>Mirando
+          <button type="button" class="lib-filter" data-filter="watching" aria-pressed="false">
+            <span class="lf-dot lf-dot--watching" aria-hidden="true"></span>Mirando
           </button>
-          <button class="lib-filter" data-filter="completed">
-            <span class="lf-dot lf-dot--completed"></span>Visto
+          <button type="button" class="lib-filter" data-filter="completed" aria-pressed="false">
+            <span class="lf-dot lf-dot--completed" aria-hidden="true"></span>Visto
           </button>
-          <button class="lib-filter" data-filter="pending">
-            <span class="lf-dot lf-dot--pending"></span>Pendiente
+          <button type="button" class="lib-filter" data-filter="pending" aria-pressed="false">
+            <span class="lf-dot lf-dot--pending" aria-hidden="true"></span>Pendiente
           </button>
-          <button class="lib-filter lf-none" data-filter="none">Sin etiqueta</button>
+          <button type="button" class="lib-filter lf-none" data-filter="none" aria-pressed="false">Sin etiqueta</button>
         </div>
 
-        <div id="library-type-filters" class="lib-filter-group">
-          <button class="lib-filter type-filter active" data-type-filter="all">
-            <i class="fas fa-layer-group type-filter-icon"></i>Todo
+        <div id="library-type-filters" class="lib-filter-group" role="group" aria-label="Filtrar por tipo">
+          <button type="button" class="lib-filter type-filter active" data-type-filter="all" aria-pressed="true">
+            <i class="fas fa-layer-group type-filter-icon" aria-hidden="true"></i>Todo
           </button>
-          <button class="lib-filter type-filter" data-type-filter="anime">
-            <i class="fas fa-film type-filter-icon"></i>Anime
+          <button type="button" class="lib-filter type-filter" data-type-filter="anime" aria-pressed="false">
+            <i class="fas fa-film type-filter-icon" aria-hidden="true"></i>Anime
           </button>
-          <button class="lib-filter type-filter" data-type-filter="manga">
-            <i class="fas fa-book-open type-filter-icon"></i>Manga
+          <button type="button" class="lib-filter type-filter" data-type-filter="manga" aria-pressed="false">
+            <i class="fas fa-book-open type-filter-icon" aria-hidden="true"></i>Manga
           </button>
         </div>
 
@@ -137,11 +143,11 @@
 </div>
 
 <!-- Modal -->
-<div id="modal" class="modal-backdrop hidden">
+<div id="modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
   <div class="modal-box">
     <div class="modal-header">
       <h3 id="modal-title">Título</h3>
-      <button id="modal-close" class="modal-close" onclick="closeModal()">×</button>
+      <button id="modal-close" class="modal-close" type="button" onclick="closeModal()" aria-label="Cerrar">×</button>
     </div>
     <div id="modal-body" class="modal-body"></div>
   </div>
