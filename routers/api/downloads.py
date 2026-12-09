@@ -80,7 +80,17 @@ def api_queue_status():
         fp = get_file_progress(job['id'])
         if fp:
             job['file_progress'] = fp
-    return {'active': active, 'queue': pending, 'completed': completed}
+    # Un capítulo ya visto deja de ser actividad pendiente: su chip y, si era
+    # el último, la tarjeta entera desaparecen.
+    watched_by_series = {}
+    visible = []
+    for job in completed:
+        local = job['local_id']
+        if local not in watched_by_series:
+            watched_by_series[local] = set(get_watched_chapters(f'local:{local}'))
+        if str(job['chapter_number']) not in watched_by_series[local]:
+            visible.append(job)
+    return {'active': active, 'queue': pending, 'completed': visible}
 
 
 @api_router.post('/queue/dismiss')

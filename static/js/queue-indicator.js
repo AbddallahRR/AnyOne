@@ -245,24 +245,40 @@
     return primary ? buildJobHtml(primary, jobs.length) : '';
   }
 
-  // Descarga terminada: se muestra como una notificación más, con enlace a
-  // la serie local y botón para descartarla.
-  function buildCompletedHtml(job) {
-    const href = job.local_id
-      ? `/serie/${job.type}/local/${encodeURIComponent(job.local_id)}`
+  // Descargas de capítulos terminadas: una tarjeta por serie con un chip por
+  // capítulo. El chip abre el capítulo local; al quedar visto desaparece.
+  function buildCompletedCard(jobs) {
+    const job   = jobs[0];
+    const local = job.local_id || '';
+    const href  = local
+      ? `/serie/${job.type}/local/${encodeURIComponent(local)}`
       : '';
     const coverHtml = job.cover
       ? `<img class="cover-thumb" src="${window.imageSrc ? window.imageSrc(job.cover) : job.cover}" alt="" loading="lazy" onerror="this.style.display='none'">`
       : '';
-    return `<div class="updates-popup-item qi-completed" data-ref="${job.content_ref}" data-local="${job.local_id || ''}"${href ? ` data-href="${href}"` : ''}>
+
+    // Un chip por capítulo, sin duplicados si se descargó dos veces.
+    const byNumber = new Map();
+    for (const j of jobs) {
+      if (j.chapter_number == null || String(j.chapter_number) === '') continue;
+      const num = String(j.chapter_number);
+      if (!byNumber.has(num)) byNumber.set(num, j);
+    }
+    const chips = [...byNumber.keys()]
+      .sort((a, b) => (parseFloat(a) || 0) - (parseFloat(b) || 0))
+      .map(num => `<a class="qi-chapter-chip" href="/reader/${job.type}/local/${encodeURIComponent(local)}/${encodeURIComponent(num)}" title="Ver capítulo ${num}">Cap. ${num}</a>`)
+      .join('');
+    if (!chips) return '';
+
+    return `<div class="updates-popup-item qi-completed" data-ref="${job.content_ref}" data-local="${local}"${href ? ` data-href="${href}"` : ''}>
       <div class="updates-popup-item-top">
         ${coverHtml}
         <div class="updates-popup-info">
           <span class="updates-popup-title">${job.title || '—'}</span>
-          <span class="updates-popup-chs"><i class="fas fa-check" style="margin-right:4px; color:#4ade80;"></i>Descarga completada</span>
         </div>
         <button class="updates-popup-dismiss qi-completed-dismiss" data-ref="${job.content_ref}" title="Eliminar">&times;</button>
       </div>
+      <div class="qi-chapter-chips">${chips}</div>
     </div>`;
   }
 
@@ -308,17 +324,12 @@
       // Una serie con descarga en curso/cola no repite su tarjeta de
       // descarga terminada ni su notificación de capítulos nuevos.
       const latest = groups.slice(0, 5);
-      const completedBySeries = new Map();
-      for (const job of completed) {
-        const key = seriesKey(job);
-        if (!activeKeys.has(key) && !completedBySeries.has(key)) {
-          completedBySeries.set(key, job);
-        }
-      }
+      const completedGroups = groupBySeries(completed)
+        .filter(g => !activeKeys.has(seriesKey(g[0])));
 
       const html =
         latest.map(buildSeriesHtml).join('') +
-        [...completedBySeries.values()].map(buildCompletedHtml).join('');
+        completedGroups.map(buildCompletedCard).join('');
       // No reemplazar el DOM si nada cambió: evita el parpadeo del polling.
       if (html !== _lastListHtml) {
         _lastListHtml = html;
@@ -327,7 +338,7 @@
 
       _queueKeys = new Set([
         ...activeKeys,
-        ...completedBySeries.keys(),
+        ...completedGroups.map(g => seriesKey(g[0])),
       ]);
     }
 
@@ -398,6 +409,7 @@
 
   // Descargas terminadas: clic → serie local; × → descartar el aviso.
   document.getElementById('qi-list')?.addEventListener('click', async (e) => {
+    if (e.target.closest('.qi-chapter-chip')) return; // el enlace abre el lector
     const item = e.target.closest('.qi-completed');
     if (!item) return;
     if (e.target.closest('.qi-completed-dismiss')) {

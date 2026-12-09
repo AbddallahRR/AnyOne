@@ -16,6 +16,7 @@ from core.db.library import (
     get_series_to_check,
     get_series_with_updates,
     mark_series_checked,
+    remove_chapter_from_updates,
     set_series_status,
     set_series_updates,
 )

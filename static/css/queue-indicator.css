@@ -215,6 +215,30 @@
   word-break: break-word;
 }
 
+/* Chips de capítulos descargados en la tarjeta completada */
+.qi-chapter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(255,255,255,0.07);
+}
+.qi-chapter-chip {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(196,107,255,0.15);
+  color: var(--accent, #c46bff);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.qi-chapter-chip:hover {
+  background: rgba(196,107,255,0.3);
+  color: #fff;
+}
+
 /* Badge del botón de Actividad (sidebar y bottom-nav) */
 #nav-activity, .bn-item[data-activity-toggle] { position: relative; }
 .dl-badge {

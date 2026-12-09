@@ -16,6 +16,7 @@ from core.database import (
     get_watched_chapters,
     is_chapter_watched,
     mark_chapter_as_watched,
+    remove_chapter_from_updates,
     save_progress,
 )
 from core.models import (
@@ -43,6 +44,8 @@ logger = logging.getLogger(__name__)
 @api_router.post('/watched')
 def api_mark_watched(data: WatchedToggleRequest):
     mark_chapter_as_watched(data.content_ref, data.chapter)
+    if data.content_ref.startswith('local:'):
+        remove_chapter_from_updates(data.content_ref, data.chapter)
     return {'status': 'ok'}
 
 
@@ -58,6 +61,8 @@ async def api_toggle_watched(data: WatchedToggleRequest):
         status = 'unwatched'
     else:
         mark_chapter_as_watched(data.content_ref, data.chapter)
+        if data.content_ref.startswith('local:'):
+            remove_chapter_from_updates(data.content_ref, data.chapter)
         status = 'watched'
     await sse_manager.broadcast(CHANNEL_WATCHED, "watched_changed", {
         "content_ref": data.content_ref,

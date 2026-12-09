@@ -10,7 +10,7 @@ from core.settings import settings
 logger = logging.getLogger(__name__)
 
 _local = threading.local()
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 def execute_with_retry(sql: str, params: tuple = ()) -> sqlite3.Cursor:
@@ -253,6 +253,12 @@ def _run_migrations(conn: sqlite3.Connection, current: int) -> None:
             "VALUES ('manhwaweb', 'manga', 'ManhwaWeb', 'https://www.manhwaweb.com', 1, 1, '{}', "
             "strftime('%s','now'), strftime('%s','now'))"
         )
+
+    if current < 16:
+        logger.info("Migracion 16: chapter_number en download_queue")
+        existing = [r[1] for r in conn.execute("PRAGMA table_info(download_queue)")]
+        if 'chapter_number' not in existing:
+            conn.execute("ALTER TABLE download_queue ADD COLUMN chapter_number TEXT")
 
 
 def init_db() -> None:

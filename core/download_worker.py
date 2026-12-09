@@ -280,7 +280,8 @@ def _download_worker(worker_id: int) -> None:
 
                 percent = int((idx / total) * 100)
                 if chapter_id:
-                    update_queue_status(job_id, status='completed', current_progress=100)
+                    update_queue_status(job_id, status='completed', current_progress=100,
+                                        chapter_number=chap_num)
                 else:
                     now = time.time()
                     if idx == total or now - _LAST_DB_FLUSH[0] >= _FLUSH_INTERVAL:

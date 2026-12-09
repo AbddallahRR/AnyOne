@@ -108,6 +108,28 @@ def get_series_with_updates() -> list[dict]:
     return result
 
 
+def remove_chapter_from_updates(content_ref: str, chapter: str) -> None:
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT new_chapters_found FROM series_status WHERE content_ref = ?",
+        (content_ref,)
+    ).fetchone()
+    if not row or not row[0]:
+        return
+    try:
+        chapters = [str(c) for c in json.loads(row[0])]
+    except (json.JSONDecodeError, TypeError):
+        return
+    remaining = [c for c in chapters if c != str(chapter)]
+    if len(remaining) == len(chapters):
+        return
+    with conn:
+        conn.execute(
+            "UPDATE series_status SET new_chapters_found = ? WHERE content_ref = ?",
+            (json.dumps(remaining) if remaining else '', content_ref)
+        )
+
+
 def clear_series_updates(content_ref: str) -> None:
     execute_with_retry(
         "UPDATE series_status SET new_chapters_found = '' WHERE content_ref = ?",
