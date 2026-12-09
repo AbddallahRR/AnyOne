@@ -184,6 +184,8 @@
     if (section) section.classList.toggle('hidden', !show);
   }
 
+  const fmtCh = (v) => String(v ?? '').replace(/_/g, '.');
+
   function _renderState(container, { icon, text, loading = false, color = '' }) {
     const iconHtml = loading
       ? '<div class="loading-spinner" aria-hidden="true"></div>'
@@ -501,16 +503,18 @@
       const total = item.total_episodes || 0;
       const progress = parseInt(item.progress) || 0;
       const chapterTotal = item.chapter_total || 0;
+      const chapterLabel = fmtCh(chapter);
+      const totalLabel = fmtCh(total);
       let metaText;
       let pct = 0;
       if (isAnime) {
         const mins = Math.floor(progress / 60);
         const secs = progress % 60;
-        metaText = total > 0 ? `Cap. ${chapter}/${total} · ${mins}:${secs.toString().padStart(2, '0')}` : `Cap. ${chapter} · ${mins}:${secs.toString().padStart(2, '0')}`;
+        metaText = total > 0 ? `Cap. ${chapterLabel}/${totalLabel} · ${mins}:${secs.toString().padStart(2, '0')}` : `Cap. ${chapterLabel} · ${mins}:${secs.toString().padStart(2, '0')}`;
         if (chapterTotal > 0) pct = Math.min(Math.round((progress / chapterTotal) * 100), 100);
       } else {
         const pageInfo = progress > 0 ? ` · Pág. ${progress}` : '';
-        metaText = total > 0 ? `Cap. ${chapter}/${total}${pageInfo}` : `Cap. ${chapter}${pageInfo}`;
+        metaText = total > 0 ? `Cap. ${chapterLabel}/${totalLabel}${pageInfo}` : `Cap. ${chapterLabel}${pageInfo}`;
         if (chapterTotal > 1) pct = Math.min(Math.round((progress / (chapterTotal - 1)) * 100), 100);
       }
       return `
@@ -563,7 +567,7 @@
         const chapter = item.chapter || '1';
         const prev = `data-id="${item.content_id}" data-type="${type}" data-source="${item.source}" data-chapter="${chapter}"`;
         const cover = item.cover || '';
-        const metaText = `Cap. ${chapter} · visto`;
+        const metaText = `Cap. ${fmtCh(chapter)} · visto`;
         return `
         <div class="recent-card" ${prev}>
           <div class="recent-cover-wrap">
@@ -793,7 +797,7 @@
       bottomChip: statusChipHtml,
       extra:  `<div class="card-actions-row">
                   <button class="resume-btn" data-last-chapter="${resumeChapter}">
-                    <i class="fas fa-play" style="font-size:9px;"></i> Cap. ${resumeChapter}/${item.last_chapter || '?'}
+                    <i class="fas fa-play" style="font-size:9px;"></i> Cap. ${fmtCh(resumeChapter)}/${fmtCh(item.last_chapter || '?')}
                   </button>
                   ${statusBtn}
                 </div>`,
