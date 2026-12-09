@@ -9,6 +9,7 @@
 
   // ── Badge global de novedades ─────────────────────────────────────────
   let _lastUpdatesData = null;
+  let _lastHtml        = null;
 
   async function fetchUpdatesBadge() {
     try {
@@ -129,7 +130,9 @@
 
     const html = `<div class="updates-popup-body">${bodyContent}</div>${footer}`;
 
-    // Renderiza solo las series que no tengan ya una tarjeta en la cola.
+    // No reemplazar el DOM si nada cambió: evita el parpadeo al refrescar.
+    if (html === _lastHtml) return;
+    _lastHtml = html;
     section.innerHTML = html;
 
     _bind(visible);

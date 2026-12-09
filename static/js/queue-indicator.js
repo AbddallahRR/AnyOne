@@ -78,6 +78,7 @@
   let forceUntil       = 0;
   let popupOpen        = false;
   let hadActivity      = false;
+  let _lastListHtml    = null;
   let _queueKeys       = new Set();
 
   // ── Helpers ────────────────────────────────────────────────────────────
@@ -301,7 +302,11 @@
       const html =
         latest.map(buildSeriesHtml).join('') +
         [...completedBySeries.values()].map(buildCompletedHtml).join('');
-      listDiv.innerHTML = html;
+      // No reemplazar el DOM si nada cambió: evita el parpadeo del polling.
+      if (html !== _lastListHtml) {
+        _lastListHtml = html;
+        listDiv.innerHTML = html;
+      }
 
       _queueKeys = new Set([
         ...activeKeys,
@@ -381,6 +386,7 @@
     if (e.target.closest('.qi-completed-dismiss')) {
       e.stopPropagation();
       item.remove();
+      _lastListHtml = null;
       await Promise.all([
         api.post('/api/queue/dismiss', { content_ref: item.dataset.ref }).catch(() => {}),
         // Descarta también el aviso de capítulos nuevos oculto bajo esta tarjeta.
