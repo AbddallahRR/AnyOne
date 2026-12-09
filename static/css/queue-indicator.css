@@ -215,12 +215,12 @@
   word-break: break-word;
 }
 
-/* Badge del botón de Actividad del sidebar */
-#nav-activity { position: relative; }
+/* Badge del botón de Actividad (sidebar y bottom-nav) */
+#nav-activity, .bn-item[data-activity-toggle] { position: relative; }
 .dl-badge {
   position: absolute;
-  top: -3px;
-  left: 26px;
+  top: -2px;
+  right: 2px;
   background: var(--accent, #c46bff);
   color: #fff;
   font-size: 8px;
@@ -233,6 +233,7 @@
   padding: 0 3px;
   pointer-events: none;
 }
+#nav-activity .dl-badge { left: auto; right: -2px; top: -2px; }
 
 @media (max-width: 640px) {
   #qi-indicator { right: 10px; }

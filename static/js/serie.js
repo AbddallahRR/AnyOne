@@ -348,12 +348,20 @@
 
   async function downloadFullSeries() {
     if (isLocal) { notify('Esta serie ya está descargada localmente.', 'info'); return; }
+    const btn = document.getElementById('download-all-btn');
+    const icon = btn?.querySelector('i');
+    const prev = { icon: icon?.className, html: btn?.innerHTML };
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    if (icon) icon.className = 'fas fa-spinner fa-spin';
+    if (btn) btn.lastChild.textContent = ' Encolando…';
     try {
       const data = await api.post('/api/download', { type, source, content_id: id, title: titleEl.textContent });
       notify(`Descarga de serie completa encolada (ID: ${data.job_id})`, 'success');
       if (window.showDownloadIndicator) window.showDownloadIndicator();
     } catch (err) {
       notify(`Error: ${err.message}`, 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.innerHTML = prev.html; }
     }
   }
 

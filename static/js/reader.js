@@ -22,12 +22,14 @@
   const chapterLabelNum = document.getElementById('current-chapter-num');
   const backBtn         = document.getElementById('back-to-serie');
 
-  const UI_ELS = [controlsDiv, fullscreenBtn, backBtn].filter(Boolean);
-  function showUI() { UI_ELS.forEach(el => el.classList.add('show')); }
-
   // ── Moved from reader.html inline ──────────────────────────────────────
   const isManga = type === 'manga';
   const uiEls   = document.querySelectorAll('.reader-ui');
+
+  // Manga: controles flotantes propios. Anime: usa el overlay del reproductor (evita dos "volver").
+  const UI_ELS = [controlsDiv, fullscreenBtn, isManga ? backBtn : null].filter(Boolean);
+  if (!isManga && backBtn) backBtn.style.display = 'none';
+  function showUI() { if (isManga) UI_ELS.forEach(el => el.classList.add('show')); }
 
   // ── Chapter label pop animation ───────────────────────────────────────
   window.animateChapterLabel = function() {

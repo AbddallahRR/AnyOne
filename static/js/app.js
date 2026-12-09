@@ -184,6 +184,37 @@
     if (section) section.classList.toggle('hidden', !show);
   }
 
+  function _renderState(container, { icon, text, loading = false, color = '' }) {
+    const iconHtml = loading
+      ? '<div class="loading-spinner" aria-hidden="true"></div>'
+      : `<i class="fas ${icon}" aria-hidden="true"${color ? ` style="color:${color};"` : ''}></i>`;
+    container.innerHTML = `
+      <div class="empty-state"${loading ? ' role="status" aria-busy="true"' : ''}>
+        ${iconHtml}
+        <p>${text}</p>
+      </div>`;
+  }
+
+  async function _withBusy(btn, busyText, fn) {
+    if (!btn || btn.disabled) return;
+    const label = btn.querySelector('.btn-label');
+    const icon = btn.querySelector('i');
+    const prev = { label: label?.textContent, icon: icon?.className, aria: btn.getAttribute('aria-label') };
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    if (label && busyText) label.textContent = busyText;
+    if (busyText) btn.setAttribute('aria-label', busyText);
+    if (icon) icon.className = 'fas fa-spinner fa-spin';
+    try { return await fn(); }
+    finally {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      if (label && prev.label != null) label.textContent = prev.label;
+      if (icon && prev.icon) icon.className = prev.icon;
+      if (prev.aria) btn.setAttribute('aria-label', prev.aria); else btn.removeAttribute('aria-label');
+    }
+  }
+
   async function search(refresh = false) {
     if (currentType === 'library') return;
     const type   = currentType;
@@ -193,6 +224,8 @@
       : mangaSearchInput.value.trim();
     if (!query) {
       _toggleRecentSection(type, true);
+      const container = document.getElementById(`${type}-results`);
+      _renderState(container, { icon: 'fa-search', text: `Busca un ${type === 'anime' ? 'anime' : 'manga'} para empezar.` });
       return;
     }
     _toggleRecentSection(type, false);
@@ -200,15 +233,11 @@
     const container = document.getElementById(`${type}-results`);
 
     if (source === 'all') {
-      searchAllStream(type, query, container);
+      await searchAllStream(type, query, container);
       return;
     }
 
-    container.innerHTML = `
-      <div class="empty-state">
-        <div class="loading-spinner"></div>
-        <p>Buscando…</p>
-      </div>`;
+    _renderState(container, { loading: true, text: 'Buscando…' });
 
     try {
       let url = `/api/search?type=${type}&source=${source}&q=${encodeURIComponent(query)}`;
@@ -217,20 +246,14 @@
       const data = await api.get(url);
       renderSearchResults(data, type, source);
     } catch (err) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <i class="fas fa-exclamation-circle" style="color:var(--accent2);"></i>
-          <p>Error al buscar: ${err.message}</p>
-        </div>`;
+      _renderState(container, { icon: 'fa-exclamation-circle', color: 'var(--accent2)', text: `Error al buscar: ${err.message}` });
     }
   }
 
   function searchAllStream(type, query, container) {
-    container.innerHTML = `
-      <div class="empty-state" id="stream-loading">
-        <div class="loading-spinner"></div>
-        <p>Buscando en todas las fuentes…</p>
-      </div>`;
+    _renderState(container, { loading: true, text: 'Buscando en todas las fuentes…' });
+    const loadingEl = container.querySelector('.empty-state');
+    if (loadingEl) loadingEl.id = 'stream-loading';
 
     const seen = new Set();
     const es = new EventSource(`/api/search-all-stream?type=${type}&q=${encodeURIComponent(query)}`);
@@ -246,7 +269,7 @@
         if (downloadBtn) {
           e.stopPropagation();
           const { id, title, source: src, type: typ } = card.dataset;
-          downloadSeries(typ, src, id, title, card.dataset.cover || undefined);
+          downloadSeries(typ, src, id, title, card.dataset.cover || undefined, downloadBtn);
           return;
         }
         const { id, source: src, type: typ } = card.dataset;
@@ -255,59 +278,55 @@
     }
 
     function showEmpty() {
-      container.innerHTML = `
-        <div class="empty-state">
-          <i class="fas fa-search"></i>
-          <p>Sin resultados para esa búsqueda.</p>
-        </div>`;
+      _renderState(container, { icon: 'fa-search', text: 'Sin resultados para esa búsqueda.' });
     }
 
     function showError(msg) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <i class="fas fa-exclamation-circle" style="color:var(--accent2);"></i>
-          <p>${msg}</p>
-        </div>`;
+      _renderState(container, { icon: 'fa-exclamation-circle', color: 'var(--accent2)', text: msg });
     }
 
-    es.addEventListener('source_error', e => {
-      const data = JSON.parse(e.data);
-      if (localStorage.getItem('anyone_hide_scraper_errors') === 'true') return;
-      const msg = data.disabled
-        ? `${data.source} desactivada temporalmente: ${data.error}`
-        : `${data.source}: ${data.error}`;
-      showNotification(msg, 'error', 4000);
-      if (window.refreshScraperHealth) window.refreshScraperHealth();
-    });
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (fn) => { if (settled) return; settled = true; es.close(); fn?.(); resolve(); };
 
-    es.addEventListener('results', e => {
-      const data = JSON.parse(e.data);
-      const items = data.results;
-      if (!items.length) return;
+      es.addEventListener('source_error', e => {
+        const data = JSON.parse(e.data);
+        if (localStorage.getItem('anyone_hide_scraper_errors') === 'true') return;
+        const msg = data.disabled
+          ? `${data.source} desactivada temporalmente: ${data.error}`
+          : `${data.source}: ${data.error}`;
+        showNotification(msg, 'error', 4000);
+        if (window.refreshScraperHealth) window.refreshScraperHealth();
+      });
 
-      const newItems = [];
-      for (const item of items) {
-        const key = `${item.source}:${item.id}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          newItems.push(item);
+      es.addEventListener('results', e => {
+        const data = JSON.parse(e.data);
+        const items = data.results;
+        if (!items.length) return;
+
+        const newItems = [];
+        for (const item of items) {
+          const key = `${item.source}:${item.id}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            newItems.push(item);
+          }
         }
-      }
-      if (!newItems.length) return;
+        if (!newItems.length) return;
 
-      // Remove loading state on first batch
-      const loadingEl = document.getElementById('stream-loading');
-      if (loadingEl) loadingEl.remove();
+        // Remove loading state on first batch
+        const loadingEl = document.getElementById('stream-loading');
+        if (loadingEl) loadingEl.remove();
 
-      const html = newItems.map(item =>
-        buildMediaCard({
-          id:     item.id,
-          title:  item.title,
-          cover:  item.cover,
-          source: item.source,
-          type,
-          badge:  { class: 'badge-source', label: item.source },
-          extra:  `<div class="card-chips">
+        const html = newItems.map(item =>
+          buildMediaCard({
+            id:     item.id,
+            title:  item.title,
+            cover:  item.cover,
+            source: item.source,
+            type,
+            badge:  { class: 'badge-source', label: item.source },
+            extra:  `<div class="card-chips">
                      <span class="chip chip-source" style="font-size:10px; height:22px; padding:0 8px;">${item.source}</span>
                    </div>
                    <div class="card-actions">
@@ -315,34 +334,26 @@
                       <i class="fas fa-download"></i> Descargar todo
                       </button>
                    </div>`,
-        })
-      ).join('');
+          })
+        ).join('');
 
-      container.insertAdjacentHTML('beforeend', html);
-      observeCovers(container);
-      if (window.animateCards) window.animateCards(`#${type}-results`);
-    });
+        container.insertAdjacentHTML('beforeend', html);
+        observeCovers(container);
+        if (window.animateCards) window.animateCards(`#${type}-results`);
+      });
 
-    es.addEventListener('done', () => {
-      es.close();
-      if (seen.size === 0) showEmpty();
-    });
+      es.addEventListener('done', () => finish(() => { if (seen.size === 0) showEmpty(); }));
 
-    es.addEventListener('error', () => {
-      if (es.readyState === EventSource.CLOSED) {
-        if (seen.size === 0) showError('Error al conectar con el servidor.');
-      }
+      es.addEventListener('error', () => {
+        if (es.readyState === EventSource.CLOSED) finish(() => { if (seen.size === 0) showError('Error al conectar con el servidor.'); });
+      });
     });
   }
 
   function renderSearchResults(items, type, source) {
     const container = document.getElementById(`${type}-results`);
     if (!items.length) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <i class="fas fa-search"></i>
-          <p>Sin resultados para esa búsqueda.</p>
-        </div>`;
+      _renderState(container, { icon: 'fa-search', text: 'Sin resultados para esa búsqueda.' });
       return;
     }
 
@@ -379,7 +390,7 @@
         if (downloadBtn) {
           e.stopPropagation();
           const { id, title, source: src, type: typ } = card.dataset;
-          downloadSeries(typ, src, id, title, card.dataset.cover || undefined);
+          downloadSeries(typ, src, id, title, card.dataset.cover || undefined, downloadBtn);
           return;
         }
         const { id, source: src, type: typ } = card.dataset;
@@ -390,13 +401,27 @@
   }
 
   // ── Descarga de serie completa ─────────────────────────────────────────
-  async function downloadSeries(type, source, contentId, title, cover) {
+  async function downloadSeries(type, source, contentId, title, cover, btn) {
+    if (btn?.disabled) return;
+    const prev = btn ? { html: btn.innerHTML, label: btn.getAttribute('aria-label') } : null;
+    if (btn) {
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> Encolando…';
+    }
     try {
-      const data = await api.post('/api/download', { type, source, content_id: contentId, title, exclude_watched: true });
+      await api.post('/api/download', { type, source, content_id: contentId, title, exclude_watched: true });
       showNotification('Descarga encolada', 'success', 3500, cover ? window.imageSrc(cover) : undefined);
       if (window.showDownloadIndicator) window.showDownloadIndicator();
     } catch (err) {
       showNotification(`Error al encolar: ${err.message}`, 'error');
+    } finally {
+      if (btn && prev) {
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        btn.innerHTML = prev.html;
+        if (prev.label) btn.setAttribute('aria-label', prev.label);
+      }
     }
   }
 
@@ -414,11 +439,7 @@
   async function loadLibrary() {
     const container = document.getElementById('library-results');
     if (!container) return;
-    container.innerHTML = `
-      <div class="empty-state">
-        <div class="loading-spinner"></div>
-        <p>Cargando biblioteca…</p>
-      </div>`;
+    _renderState(container, { loading: true, text: 'Cargando biblioteca…' });
     try {
       const [libData, statusData] = await Promise.all([
         api.get('/api/library'),
@@ -432,11 +453,7 @@
       window.Notifications?.refresh();
       renderRecentSeries(_libraryRecent);
     } catch (err) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <i class="fas fa-exclamation-circle" style="color:var(--accent2);"></i>
-          <p>Error al cargar biblioteca: ${err.message}</p>
-        </div>`;
+      _renderState(container, { icon: 'fa-exclamation-circle', color: 'var(--accent2)', text: `Error al cargar biblioteca: ${err.message}` });
     }
   }
 
@@ -583,6 +600,13 @@
 
   // [OPT-5] _initLibraryControls se llama una sola vez (desde loadLibrary)
   // sin necesidad de guards dataset.bound
+  function _syncFilterPressed(group) {
+    if (!group) return;
+    group.querySelectorAll('.lib-filter').forEach(btn => {
+      btn.setAttribute('aria-pressed', btn.classList.contains('active') ? 'true' : 'false');
+    });
+  }
+
   function _initLibraryControls() {
     // Búsqueda local con debounce para no re-renderizar en cada tecla
     const searchInput = document.getElementById('library-search-input');
@@ -604,10 +628,11 @@
         const btn = e.target.closest('.lib-filter');
         if (!btn) return;
         _libraryFilter = btn.dataset.filter;
-        filtersBar.querySelectorAll('.lib-filter').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        filtersBar.querySelectorAll('.lib-filter').forEach(b => b.classList.toggle('active', b === btn));
+        _syncFilterPressed(filtersBar);
         applyLibraryView();
       });
+      _syncFilterPressed(filtersBar);
     }
 
     // Event delegation para filtros de tipo
@@ -617,10 +642,11 @@
         const btn = e.target.closest('.type-filter');
         if (!btn) return;
         _libraryTypeFilter = btn.dataset.typeFilter;
-        typeFiltersBar.querySelectorAll('.type-filter').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        typeFiltersBar.querySelectorAll('.type-filter').forEach(b => b.classList.toggle('active', b === btn));
+        _syncFilterPressed(typeFiltersBar);
         applyLibraryView();
       });
+      _syncFilterPressed(typeFiltersBar);
     }
   }
 
@@ -671,11 +697,11 @@
     if (!filtered.length) {
       container.innerHTML = _libraryItems.length
         ? `<div class="empty-state" style="grid-column:1/-1;">
-             <i class="fas fa-filter"></i>
+             <i class="fas fa-filter" aria-hidden="true"></i>
              <p>Ninguna serie coincide con el filtro.</p>
            </div>`
         : `<div class="empty-state" style="grid-column:1/-1;">
-             <i class="fas fa-folder-open"></i>
+             <i class="fas fa-folder-open" aria-hidden="true"></i>
              <p>Tu biblioteca está vacía. Usa la búsqueda para descargar series.</p>
            </div>`;
       _renderedCards.clear();
@@ -1087,12 +1113,12 @@
   }
 
   // ── Eventos de búsqueda ────────────────────────────────────────────────
-  animeSearchBtn?.addEventListener('click',  () => search(false));
-  mangaSearchBtn?.addEventListener('click',  () => search(false));
-  animeRefreshBtn?.addEventListener('click', () => search(true));
-  mangaRefreshBtn?.addEventListener('click', () => search(true));
-  animeSearchInput?.addEventListener('keypress', e => { if (e.key === 'Enter') search(false); });
-  mangaSearchInput?.addEventListener('keypress', e => { if (e.key === 'Enter') search(false); });
+  animeSearchBtn?.addEventListener('click',  () => _withBusy(animeSearchBtn, 'Buscando…', () => search(false)));
+  mangaSearchBtn?.addEventListener('click',  () => _withBusy(mangaSearchBtn, 'Buscando…', () => search(false)));
+  animeRefreshBtn?.addEventListener('click', () => _withBusy(animeRefreshBtn, 'Actualizando…', () => search(true)));
+  mangaRefreshBtn?.addEventListener('click', () => _withBusy(mangaRefreshBtn, 'Actualizando…', () => search(true)));
+  animeSearchInput?.addEventListener('keypress', e => { if (e.key === 'Enter') _withBusy(animeSearchBtn, 'Buscando…', () => search(false)); });
+  mangaSearchInput?.addEventListener('keypress', e => { if (e.key === 'Enter') _withBusy(mangaSearchBtn, 'Buscando…', () => search(false)); });
 
   // ── Modal handlers (moved from index.html inline) ──────────────────────
   document.getElementById('modal')?.addEventListener('click', e => {

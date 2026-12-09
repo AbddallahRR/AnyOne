@@ -37,26 +37,24 @@
   const panel      = document.getElementById('activity-panel');
   const panelInner = panel ? panel.querySelector('.activity-panel-inner') : null;
 
-  // Un único botón de Actividad abre la barra en todas las páginas con sidebar.
+  // Un único control de Actividad (sidebar desktop + bottom-nav móvil).
   const downloadBtn = document.getElementById('nav-activity');
-  const useButton   = !!downloadBtn;
+  const activityToggles = [downloadBtn, ...document.querySelectorAll('[data-activity-toggle]')].filter(Boolean);
+  const useButton   = activityToggles.length > 0;
 
   // Badge único: descargas en curso/cola + series con capítulos nuevos.
   let _badgeCounts = { downloads: 0, updates: 0 };
   function renderButtonBadge() {
-    if (!downloadBtn) return;
     const n = _badgeCounts.downloads + _badgeCounts.updates;
-    let b = downloadBtn.querySelector('.dl-badge');
-    if (n > 0) {
-      if (!b) {
-        b = document.createElement('span');
-        b.className = 'dl-badge';
-        downloadBtn.appendChild(b);
+    activityToggles.forEach(btn => {
+      let b = btn.querySelector('.dl-badge');
+      if (n > 0) {
+        if (!b) { b = document.createElement('span'); b.className = 'dl-badge'; btn.appendChild(b); }
+        b.textContent = n > 99 ? '99+' : n;
+      } else if (b) {
+        b.remove();
       }
-      b.textContent = n > 99 ? '99+' : n;
-    } else if (b) {
-      b.remove();
-    }
+    });
   }
   function updateButtonBadge(downloads) {
     _badgeCounts.downloads = downloads;
@@ -102,11 +100,19 @@
     indicator.classList.remove('visible');
     setTimeout(() => { indicator.style.display = 'none'; }, 250);
   }
+  function syncToggles(open) {
+    activityToggles.forEach(btn => {
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (btn.classList.contains('bn-item')) btn.classList.toggle('active', open);
+    });
+  }
+
   function openPanel(section) {
     if (!panel) return;
     popupOpen = true;
     panel.classList.add('open');
     panel.setAttribute('aria-hidden', 'false');
+    syncToggles(true);
     // Refresca las notificaciones de capítulos al abrir, sin recargar la página.
     window.Notifications?.refresh();
     const target = document.getElementById(
@@ -119,6 +125,7 @@
     popupOpen = false;
     panel.classList.remove('open');
     panel.setAttribute('aria-hidden', 'true');
+    syncToggles(false);
   }
 
   function truncate(str, max = 28) {
@@ -385,7 +392,7 @@
   }
 
   indicator.addEventListener('click', e => { e.stopPropagation(); togglePanel('downloads'); });
-  downloadBtn?.addEventListener('click', e => { e.stopPropagation(); togglePanel('downloads'); });
+  activityToggles.forEach(btn => btn.addEventListener('click', e => { e.stopPropagation(); togglePanel('downloads'); }));
 
   document.getElementById('activity-close-btn')?.addEventListener('click', closePanel);
 
@@ -412,7 +419,7 @@
     if (!popupOpen) return;
     if (panelInner && panelInner.contains(e.target)) return;
     if (indicator.contains(e.target)) return;
-    if (downloadBtn && downloadBtn.contains(e.target)) return;
+    if (activityToggles.some(btn => btn.contains(e.target))) return;
     closePanel();
   });
 

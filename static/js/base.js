@@ -1,9 +1,9 @@
 // static/js/base.js
 // Global utilities shared across all pages.
 
-/* ── Body ready (fade-in) ── */
+/* ── Body ready (fade-in progresivo; sin JS la página sigue visible) ── */
 document.addEventListener('DOMContentLoaded', () => {
-  requestAnimationFrame(() => document.body.classList.add('ready'));
+  document.body.classList.add('page-ready');
 });
 
 /* ── Transición al navegar entre páginas del menú (View Transitions, nativo) ──

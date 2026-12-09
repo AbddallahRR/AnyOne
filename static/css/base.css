@@ -14,7 +14,7 @@
   --border-hi:  rgba(255,255,255,0.12);
   --text:       #f0f0f8;
   --text-dim:   #b8b8cc;
-  --muted:      #6e6e88;
+  --muted:      #8a8aa3;
   --accent:     #7c5cfc;
   --accent-lt:  #a98aff;
   --accent2:    #fc5c8a;
@@ -35,6 +35,15 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
 
+.sr-only {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 1px, 1px);
+  white-space: nowrap; border: 0;
+}
+
 /* ── Body ── */
 body {
   background: var(--ink);
@@ -44,10 +53,12 @@ body {
   line-height: 1.6;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
-  opacity: 0;
-  transition: opacity 0.28s ease;
 }
-body.ready { opacity: 1; }
+/* Fade-in progresivo: solo si JS corre (si falla, la página queda visible). */
+@keyframes pageFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  body.page-ready { animation: pageFadeIn 0.28s ease; }
+}
 
 /* Glow radial de fondo */
 body::before {
@@ -121,6 +132,7 @@ body::before {
   border: none;
   border-radius: var(--card-r-xs);
   padding: 10px 22px;
+  min-height: 44px;
   font-family: var(--ff-body);
   font-size: 14px;
   font-weight: 600;
@@ -140,6 +152,7 @@ body::before {
   border: 1px solid var(--border);
   border-radius: var(--card-r-xs);
   padding: 10px 16px;
+  min-height: 44px;
   font-family: var(--ff-body);
   font-size: 14px;
   font-weight: 500;
@@ -158,6 +171,7 @@ body::before {
   border: 1px solid var(--border);
   border-radius: var(--card-r-xs);
   padding: 8px 14px;
+  min-height: 40px;
   font-family: var(--ff-body);
   font-size: 12px;
   font-weight: 600;
@@ -184,6 +198,7 @@ body::before {
   font-family: var(--ff-body);
   font-size: 14px;
   padding: 10px 14px;
+  min-height: 44px;
   outline: none;
   width: 100%;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
@@ -196,7 +211,7 @@ body::before {
 .input-field::placeholder { color: var(--muted); }
 select.input-field {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236e6e88' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%238a8aa3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
   padding-right: 36px;
@@ -238,6 +253,7 @@ select.input-field {
   font-size: 13px;
   font-weight: 600;
   padding: 8px 16px;
+  min-height: 40px;
   border-radius: 100px;
   border: none;
   background: transparent;
@@ -250,6 +266,10 @@ select.input-field {
 @media (min-width: 480px) { .tab-btn { padding: 8px 22px; } }
 .tab-btn.active { background: var(--accent); color: #fff; box-shadow: 0 0 20px rgba(124,92,252,0.3); }
 .tab-btn:hover:not(.active) { color: var(--text); }
+:where(a, button, input, select, textarea, [role="button"]):focus-visible {
+  outline: 2px solid var(--accent-lt);
+  outline-offset: 2px;
+}
 /* El icono "rebota" al activarse: la animación arranca al añadirse la clase. */
 .tab-btn i { display: inline-block; }
 .tab-btn.active i { animation: iconPop 0.34s cubic-bezier(0.34,1.56,0.64,1) both; }
@@ -348,8 +368,10 @@ select.input-field {
   gap: 14px;
   animation: fadeIn 0.4s ease both;
 }
-.empty-state i { font-size: 38px; opacity: 0.2; }
-.empty-state p { font-size: 14px; font-weight: 500; }
+.empty-state i { font-size: 38px; opacity: 0.35; }
+.empty-state p { font-size: 14px; font-weight: 500; text-align: center; max-width: 32ch; }
+.empty-state .loading-spinner { width: 32px; height: 32px; }
+button[aria-busy="true"] { opacity: 0.75; cursor: progress; }
 
 /* ── Chapter pills ── */
 .chapter-pill {
@@ -394,10 +416,10 @@ select.input-field {
 
 /* Chapter action buttons */
 .chapter-action-btn {
-  width: 30px; height: 30px;
+  width: 40px; height: 40px;
   border-radius: 8px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  font-size: 11px;
+  font-size: 12px;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
 .chapter-action-btn:active { transform: scale(0.92); }
@@ -467,7 +489,7 @@ select.input-field {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .modal-close {
-  width: 32px; height: 32px; border-radius: 50%;
+  width: 44px; height: 44px; border-radius: 50%;
   border: 1px solid var(--border);
   background: rgba(255,255,255,0.04); color: var(--muted);
   font-size: 18px; cursor: pointer;
@@ -559,11 +581,12 @@ select.input-field {
 /* ── Card download button (search results) ── */
 .card-dl-btn {
   width: 100%;
+  min-height: 40px;
   background: rgba(124,92,252,0.15);
   border: 1px solid rgba(124,92,252,0.28);
   color: var(--accent-lt);
   border-radius: 8px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -580,11 +603,12 @@ select.input-field {
 /* ── Resume button (library) ── */
 .resume-btn {
   flex: 1;
+  min-height: 40px;
   background: rgba(52,211,153,0.12);
   border: 1px solid rgba(52,211,153,0.25);
   color: #34d399;
   border-radius: 8px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -607,8 +631,8 @@ select.input-field {
 
 /* ── Status tag button (library) ── */
 .status-tag-btn {
-  width: 30px;
-  height: 30px;
+  width: 40px;
+  height: 40px;
   border-radius: 8px;
   flex-shrink: 0;
   border: 1px solid var(--border);
@@ -616,7 +640,7 @@ select.input-field {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 11px;
   transition: background 0.15s, transform 0.12s;
 }
 .status-tag-btn:active {
