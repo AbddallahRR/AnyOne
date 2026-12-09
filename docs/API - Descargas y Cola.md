@@ -12,6 +12,8 @@ descripcion: Endpoints de cola de descarga y jobs
 ### `GET /api/queue/status`
 Estado de la cola: trabajos **activos** + **pendientes**, ordenados por creación (desde la tabla `download_queue`).
 
+`completed` devuelve las descargas de **capítulos sueltos** terminadas y aún no vistas, con `chapter_number` (las descargas de serie completa no aparecen). Cada una se pinta como un chip en la tarjeta de su serie; al marcar el capítulo como visto, el chip desaparece.
+
 ### `POST /api/download`
 Descargar una **serie completa**.
 

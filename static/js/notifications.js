@@ -195,5 +195,10 @@
     }
   });
 
+  // Al marcar un capítulo como visto, su novedad deja de estar pendiente.
+  window.Realtime?.on('watched_changed', () => {
+    fetchUpdatesBadge().then(_render);
+  });
+
   fetchUpdatesBadge().then(_render);
 })();

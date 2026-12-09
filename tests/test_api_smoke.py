@@ -42,29 +42,59 @@ class TestReadOnlyEndpoints:
         body = client.get('/api/queue/status').json()
         assert set(body) == {'active', 'queue', 'completed'}
 
-    def test_completed_downloads_become_notifications(self, client):
+    def test_completed_chapters_become_chips_and_hide_when_watched(self, client):
         from core.database import (
+            get_conn,
+            get_series_with_updates,
             queue_dismiss_completed,
             queue_insert,
+            set_series_status,
+            set_series_updates,
             update_queue_status,
         )
         from core.utils import normalize_title
 
         ref = 'test:queue-notif'
-        first = queue_insert(ref, 'anime', 'Demo Serie')
-        second = queue_insert(ref, 'anime', 'Demo Serie')
-        update_queue_status(first, status='completed')
-        update_queue_status(second, status='completed')
+        title = 'Demo Serie'
+        local = f'local:{normalize_title(title)}'
+
+        first = queue_insert(ref, 'anime', title, chapter_id='ch-1')
+        second = queue_insert(ref, 'anime', title, chapter_id='ch-2')
+        full = queue_insert(ref, 'anime', title)  # descarga de serie completa
+        update_queue_status(first, status='completed', chapter_number='1')
+        update_queue_status(second, status='completed', chapter_number='2')
+        update_queue_status(full, status='completed')
+
+        set_series_status(local, 'watching')
+        set_series_updates(local, ['1', '2'])
         try:
             body = client.get('/api/queue/status').json()
             items = [j for j in body['completed'] if j['content_ref'] == ref]
-            assert len(items) == 1  # una sola notificación por serie
-            assert items[0]['local_id'] == normalize_title('Demo Serie')
+            # Dos chips de capítulo; la serie completa no deja aviso.
+            assert {j['chapter_number'] for j in items} == {'1', '2'}
+            assert all(j['local_id'] == normalize_title(title) for j in items)
+
+            # Ver el capítulo 1 quita su chip y su novedad pendiente.
+            assert client.post('/api/watched', json={
+                'content_ref': local, 'chapter': '1'
+            }).json() == {'status': 'ok'}
+            body = client.get('/api/queue/status').json()
+            items = [j for j in body['completed'] if j['content_ref'] == ref]
+            assert [j['chapter_number'] for j in items] == ['2']
+            updates = {u['content_ref']: u['new_chapters'] for u in get_series_with_updates()}
+            assert updates.get(local) == ['2']
+
+            # Descartar la tarjeta borra las descargas completadas de la serie.
             assert client.post('/api/queue/dismiss', json={'content_ref': ref}).json() == {'ok': True}
             body = client.get('/api/queue/status').json()
             assert not [j for j in body['completed'] if j['content_ref'] == ref]
         finally:
             queue_dismiss_completed(ref)
+            conn = get_conn()
+            with conn:
+                conn.execute('DELETE FROM download_queue WHERE content_ref = ?', (ref,))
+                conn.execute('DELETE FROM watched_chapters WHERE content_id = ?', (local,))
+                conn.execute('DELETE FROM series_status WHERE content_ref = ?', (local,))
 
     def test_queue_status_includes_local_id_for_all_jobs(self, client):
         from core.database import get_conn, queue_insert

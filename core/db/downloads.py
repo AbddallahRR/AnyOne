@@ -2,7 +2,8 @@ from .connection import get_conn
 
 
 def update_queue_status(job_id: int, **kwargs) -> None:
-    allowed = {'status', 'total_chapters', 'current_chapter', 'current_progress', 'error'}
+    allowed = {'status', 'total_chapters', 'current_chapter', 'current_progress',
+               'chapter_number', 'error'}
     updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
     if not updates:
         return
@@ -50,14 +51,14 @@ def queue_get_status() -> tuple[list, list, list]:
     ).fetchall()
     active = [dict(r) for r in rows if r['status'] == 'downloading']
     pending = [dict(r) for r in rows if r['status'] == 'pending']
-    # Un aviso por serie: solo el último job completado de cada content_ref.
+    # Descargas de capítulos sueltos terminadas: cada una es un chip en la
+    # tarjeta de su serie. Las descargas de serie completa (sin chapter_number)
+    # no dejan aviso.
     completed_rows = conn.execute(
         'SELECT id, content_ref, type, title, status, total_chapters, '
-        'current_chapter, current_progress AS progress, error '
-        'FROM download_queue WHERE id IN ('
-        '  SELECT MAX(id) FROM download_queue WHERE status = "completed" '
-        '  GROUP BY content_ref'
-        ') ORDER BY id DESC LIMIT 10'
+        'current_chapter, current_progress AS progress, error, chapter_number '
+        'FROM download_queue WHERE status = "completed" AND chapter_number IS NOT NULL '
+        'ORDER BY id DESC LIMIT 60'
     ).fetchall()
     return active, pending, [dict(r) for r in completed_rows]
 
