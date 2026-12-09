@@ -39,7 +39,12 @@
         <div id="anime-recent-list" class="recent-grid"></div>
       </div>
 
-      <div id="anime-results" class="media-grid"></div>
+      <div id="anime-results" class="media-grid" aria-live="polite">
+        <div class="empty-state">
+          <i class="fas fa-search" aria-hidden="true"></i>
+          <p>Busca un anime para empezar.</p>
+        </div>
+      </div>
     </div>
 
     <!-- ── Manga panel ──────────────────────────────────────────────── -->
@@ -66,7 +71,12 @@
         <div id="manga-recent-list" class="recent-grid"></div>
       </div>
 
-      <div id="manga-results" class="media-grid"></div>
+      <div id="manga-results" class="media-grid" aria-live="polite">
+        <div class="empty-state">
+          <i class="fas fa-search" aria-hidden="true"></i>
+          <p>Busca un manga para empezar.</p>
+        </div>
+      </div>
     </div>
 
     <!-- ── Library panel ────────────────────────────────────────────── -->
@@ -131,9 +141,9 @@
         <div id="recent-list" class="recent-grid"></div>
       </div>
 
-      <div id="library-results" class="media-grid">
+      <div id="library-results" class="media-grid" aria-live="polite">
         <div class="empty-state">
-          <i class="fas fa-folder-open"></i>
+          <i class="fas fa-folder-open" aria-hidden="true"></i>
           <p>Tu biblioteca está vacía</p>
         </div>
       </div>
