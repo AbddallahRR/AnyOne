@@ -249,15 +249,17 @@ class ManhwawebSource(HttpClientMixin, BaseSource):
     # -----------------------------------------------------------------------
 
     def get_chapter_images_sync(self, content_id: str, chapter_id: str) -> list[str]:
-        api_url = f"{self.API_BASE}/chapters/see/{chapter_id}"
+        # El lector del sitio usa see_new; see/<id> devuelve 404 en capítulos nuevos.
+        api_url = f"{self.API_BASE}/chapters/see_new/{chapter_id}"
         try:
-            data         = self._get_json(api_url)
-            chapter_data = data.get('chapter', {})
-            img_urls     = (chapter_data.get('img')
-                            or data.get('images')
-                            or data.get('img')
-                            or data.get('pages')
-                            or [])
+            data          = self._get_json(api_url)
+            chapter_data  = data.get('chapter')
+            nested_img    = chapter_data.get('img') if isinstance(chapter_data, dict) else None
+            img_urls      = (nested_img
+                             or data.get('img')
+                             or data.get('images')
+                             or data.get('pages')
+                             or [])
             if img_urls:
                 return img_urls
         except Exception as exc:

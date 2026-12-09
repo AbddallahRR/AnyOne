@@ -39,6 +39,29 @@ def test_chapters_use_link_slug_including_versions(monkeypatch):
     search_cache.delete(f'manhwaweb:chapters:{content_id}')
 
 
+def test_chapter_images_use_see_new_endpoint(monkeypatch):
+    """El lector del sitio migró a /chapters/see_new/<slug>; /chapters/see da 404
+    en capítulos nuevos y dejaba las descargas sin imágenes."""
+    src = ManhwawebSource()
+    seen = {}
+
+    def fake_json(url):
+        seen['url'] = url
+        return {'name': 'Serie', 'chapter': 6.2, 'version': 1,
+                'img': ['https://img2mw.xyz/serie/chapter_6.2/ver_01/001.webp']}
+
+    class EmptyPage:
+        text = '<html></html>'
+
+    monkeypatch.setattr(src, '_get_json', fake_json)
+    monkeypatch.setattr(src, '_get', lambda *a, **k: EmptyPage())
+
+    imgs = src.get_chapter_images_sync('zz-test', 'serie-6.2_01')
+
+    assert seen['url'] == 'https://api.manhwaweb.com/chapters/see_new/serie-6.2_01'
+    assert imgs == ['https://img2mw.xyz/serie/chapter_6.2/ver_01/001.webp']
+
+
 def test_series_cover_sends_referer_and_skips_html_403(tmp_path, monkeypatch):
     """El CDN de ManhwaWeb exige Referer; un 403 en HTML no debe guardarse como portada."""
     import core.database
