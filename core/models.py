@@ -125,6 +125,10 @@ class AcknowledgeUpdatesRequest(BaseModel):
     content_refs: Optional[list[str]] = None
 
 
+class QueueDismissRequest(BaseModel):
+    content_ref: str
+
+
 class SearchQuery(BaseModel):
     type: str
     source: Optional[str] = None

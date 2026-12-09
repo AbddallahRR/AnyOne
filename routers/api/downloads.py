@@ -7,6 +7,7 @@ from core.database import (
     get_conn,
     get_content_ref,
     get_watched_chapters,
+    queue_dismiss_completed,
     queue_find_active,
     queue_get_status,
     queue_insert,
@@ -19,7 +20,9 @@ from core.models import (
     DownloadChaptersRequest,
     DownloadJob,
     DownloadRequest,
+    QueueDismissRequest,
 )
+from core.utils import normalize_title
 
 from . import api_router
 from .common import _require_source, cover_url_for, local_cover_url
@@ -67,13 +70,23 @@ def _enqueue(ref: str, data, chapter_id: str | None = None,
 
 @api_router.get('/queue/status')
 def api_queue_status():
-    active, pending = queue_get_status()
-    for job in (*active, *pending):
+    active, pending, completed = queue_get_status()
+    # local_id identifica la carpeta en disco: permite agrupar descargas y
+    # notificaciones de la misma serie en una sola tarjeta.
+    for job in (*active, *pending, *completed):
         job['cover'] = _resolve_job_cover(job)
+        job['local_id'] = normalize_title(job['title'])
+    for job in (*active, *pending):
         fp = get_file_progress(job['id'])
         if fp:
             job['file_progress'] = fp
-    return {'active': active, 'queue': pending}
+    return {'active': active, 'queue': pending, 'completed': completed}
+
+
+@api_router.post('/queue/dismiss')
+def api_dismiss_completed(data: QueueDismissRequest):
+    queue_dismiss_completed(data.content_ref)
+    return {'ok': True}
 
 
 def _resolve_job_cover(job) -> str | None:

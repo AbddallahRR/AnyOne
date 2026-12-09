@@ -40,7 +40,7 @@ def queue_insert(content_ref: str, content_type: str, title: str,
     return cur.lastrowid
 
 
-def queue_get_status() -> tuple[list, list]:
+def queue_get_status() -> tuple[list, list, list]:
     conn = get_conn()
     rows = conn.execute(
         'SELECT id, content_ref, type, title, status, total_chapters, '
@@ -50,4 +50,22 @@ def queue_get_status() -> tuple[list, list]:
     ).fetchall()
     active = [dict(r) for r in rows if r['status'] == 'downloading']
     pending = [dict(r) for r in rows if r['status'] == 'pending']
-    return active, pending
+    # Un aviso por serie: solo el último job completado de cada content_ref.
+    completed_rows = conn.execute(
+        'SELECT id, content_ref, type, title, status, total_chapters, '
+        'current_chapter, current_progress AS progress, error '
+        'FROM download_queue WHERE id IN ('
+        '  SELECT MAX(id) FROM download_queue WHERE status = "completed" '
+        '  GROUP BY content_ref'
+        ') ORDER BY id DESC LIMIT 10'
+    ).fetchall()
+    return active, pending, [dict(r) for r in completed_rows]
+
+
+def queue_dismiss_completed(content_ref: str) -> None:
+    conn = get_conn()
+    with conn:
+        conn.execute(
+            'DELETE FROM download_queue WHERE content_ref = ? AND status = "completed"',
+            (content_ref,)
+        )

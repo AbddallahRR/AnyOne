@@ -40,7 +40,45 @@ class TestBasics:
 class TestReadOnlyEndpoints:
     def test_queue_status(self, client):
         body = client.get('/api/queue/status').json()
-        assert set(body) == {'active', 'queue'}
+        assert set(body) == {'active', 'queue', 'completed'}
+
+    def test_completed_downloads_become_notifications(self, client):
+        from core.database import (
+            queue_dismiss_completed,
+            queue_insert,
+            update_queue_status,
+        )
+        from core.utils import normalize_title
+
+        ref = 'test:queue-notif'
+        first = queue_insert(ref, 'anime', 'Demo Serie')
+        second = queue_insert(ref, 'anime', 'Demo Serie')
+        update_queue_status(first, status='completed')
+        update_queue_status(second, status='completed')
+        try:
+            body = client.get('/api/queue/status').json()
+            items = [j for j in body['completed'] if j['content_ref'] == ref]
+            assert len(items) == 1  # una sola notificación por serie
+            assert items[0]['local_id'] == normalize_title('Demo Serie')
+            assert client.post('/api/queue/dismiss', json={'content_ref': ref}).json() == {'ok': True}
+            body = client.get('/api/queue/status').json()
+            assert not [j for j in body['completed'] if j['content_ref'] == ref]
+        finally:
+            queue_dismiss_completed(ref)
+
+    def test_queue_status_includes_local_id_for_all_jobs(self, client):
+        from core.database import get_conn, queue_insert
+        from core.utils import normalize_title
+
+        ref = 'test:queue-active'
+        job_id = queue_insert(ref, 'manga', 'Demo Activa')
+        try:
+            body = client.get('/api/queue/status').json()
+            job = next(j for j in body['queue'] if j['id'] == job_id)
+            assert job['local_id'] == normalize_title('Demo Activa')
+        finally:
+            with get_conn() as conn:
+                conn.execute('DELETE FROM download_queue WHERE id = ?', (job_id,))
 
     def test_api_library_recent(self, client):
         body = client.get('/api/library/recent').json()
