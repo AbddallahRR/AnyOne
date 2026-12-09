@@ -264,8 +264,7 @@
     pointer-events: none;
   }
 
-  #nav-downloads .dl-badge,
-  #nav-bell .bell-badge {
+  #nav-activity .dl-badge {
     left: auto !important;
     right: -2px;
     top: -2px;

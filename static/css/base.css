@@ -784,11 +784,6 @@ select.input-field {
   font-size: 12px;
 }
 .updates-popup-footer .btn-primary:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
-.nav-bell {
-  position: relative;
-  font-size: 16px;
-  padding: 6px 10px;
-}
 #activity-refresh-btn .fa-spinner {
   animation: popupSpin 0.8s linear infinite;
 }

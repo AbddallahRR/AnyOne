@@ -37,13 +37,15 @@
   const panel      = document.getElementById('activity-panel');
   const panelInner = panel ? panel.querySelector('.activity-panel-inner') : null;
 
-  // En Inicio hay un botón en la nav que abre la barra; en el resto de páginas
-  // se usa el pill flotante de siempre.
-  const downloadBtn = document.getElementById('nav-downloads');
+  // Un único botón de Actividad abre la barra en todas las páginas con sidebar.
+  const downloadBtn = document.getElementById('nav-activity');
   const useButton   = !!downloadBtn;
 
-  function updateButtonBadge(n) {
+  // Badge único: descargas en curso/cola + series con capítulos nuevos.
+  let _badgeCounts = { downloads: 0, updates: 0 };
+  function renderButtonBadge() {
     if (!downloadBtn) return;
+    const n = _badgeCounts.downloads + _badgeCounts.updates;
     let b = downloadBtn.querySelector('.dl-badge');
     if (n > 0) {
       if (!b) {
@@ -56,6 +58,14 @@
       b.remove();
     }
   }
+  function updateButtonBadge(downloads) {
+    _badgeCounts.downloads = downloads;
+    renderButtonBadge();
+  }
+  window.setActivityUpdatesBadge = (updates) => {
+    _badgeCounts.updates = updates || 0;
+    renderButtonBadge();
+  };
 
   // ── BroadcastChannel (compartir polling entre pestañas) ────────────────
   let _bc = null;

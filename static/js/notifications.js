@@ -20,7 +20,7 @@
       if (oldBadge) oldBadge.remove();
 
       _lastUpdatesData = (total > 0) ? data : null;
-      _updateBellBadge(total);
+      window.setActivityUpdatesBadge?.(total);
 
       if (total > 0) {
         const badge = document.createElement('span');
@@ -46,39 +46,6 @@
       }
     } catch (err) {
       console.warn('fetchUpdatesBadge:', err);
-    }
-  }
-
-  function _updateBellBadge(total) {
-    const bell = document.getElementById('nav-bell');
-    if (!bell) return;
-    let b = bell.querySelector('.bell-badge');
-    if (total > 0) {
-      if (!b) {
-        b = document.createElement('span');
-        b.className = 'bell-badge';
-        Object.assign(b.style, {
-          position: 'absolute',
-          top: '-3px',
-          left: '26px',
-          background: 'var(--accent)',
-          color: '#fff',
-          fontSize: '8px',
-          fontWeight: '700',
-          borderRadius: '999px',
-          minWidth: '14px',
-          height: '14px',
-          lineHeight: '14px',
-          textAlign: 'center',
-          padding: '0 3px',
-          pointerEvents: 'none',
-        });
-        bell.style.position = 'relative';
-        bell.appendChild(b);
-      }
-      b.textContent = total > 99 ? '99+' : total;
-    } else if (b) {
-      b.remove();
     }
   }
 
@@ -197,12 +164,6 @@
   function _open() {
     window.ActivityPanel?.open('notifications');
   }
-
-  // ── Bell button → abrir el panel unificado en Notificaciones ──────────
-  document.getElementById('nav-bell')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    _open();
-  });
 
   // Expuesto para que app.js refresque el badge al recargar la biblioteca.
   window.Notifications = {
