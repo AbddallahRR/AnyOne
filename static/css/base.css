@@ -709,6 +709,8 @@ button[aria-busy="true"] { opacity: 0.75; cursor: progress; }
   transition: background 0.15s, color 0.15s, transform 0.15s;
 }
 .updates-popup-close:hover { background: rgba(255,255,255,0.07); color: var(--text); transform: rotate(90deg); }
+/* El botón de actualizar va pegado al título; solo la × se separa a la derecha. */
+#activity-refresh-btn { margin-left: 0; }
 .updates-popup-body {
   padding: 10px;
   display: flex;
