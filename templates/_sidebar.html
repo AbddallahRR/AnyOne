@@ -60,3 +60,19 @@
     <span class="bn-label">Horario</span>
   </a>
 </nav>
+
+<!-- ── Panel unificado: Descargas + Notificaciones ── -->
+<div id="activity-panel" class="activity-panel" aria-hidden="true">
+  <div class="activity-panel-inner" role="dialog" aria-label="Descargas y notificaciones">
+    <div class="updates-popup-header">
+      <i class="fas fa-clock"></i>
+      <span>Actividad</span>
+      <button class="updates-popup-close" id="activity-refresh-btn" type="button" title="Buscar actualizaciones" aria-label="Buscar actualizaciones"><i class="fas fa-sync-alt"></i></button>
+      <button class="updates-popup-close" id="activity-close-btn" type="button" aria-label="Cerrar">&times;</button>
+    </div>
+    <div class="activity-scroll">
+      <div id="qi-list" class="updates-popup-body"></div>
+      <div id="updates-section"></div>
+    </div>
+  </div>
+</div>

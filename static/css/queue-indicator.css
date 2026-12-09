@@ -48,47 +48,65 @@
   flex-shrink: 0;
 }
 
-/* ── Barra vertical de descargas (borde derecho) ── */
-#qi-popup {
+/* ── Panel unificado: Descargas + Notificaciones (borde derecho) ── */
+.activity-panel {
   position: fixed;
+  inset: 0;
+  z-index: 10002;
+  visibility: hidden;
+  pointer-events: none;
+}
+.activity-panel.open { visibility: visible; pointer-events: auto; }
+.activity-panel-inner {
+  position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
-  width: 320px;
+  width: 340px;
   max-width: 100vw;
   background: rgba(10,10,15,0.96);
   border-left: 1px solid rgba(255,255,255,0.12);
   border-radius: 14px 0 0 14px;
-  padding: 16px;
-  overflow-y: auto;
-  z-index: 10001;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   backdrop-filter: blur(16px);
   box-shadow: -8px 0 32px rgba(0,0,0,0.5);
   font-size: 12px;
   font-family: var(--ff-body, sans-serif);
   color: var(--text, #e8e8f0);
-  display: none;
-  flex-direction: column;
-  gap: 10px;
-  opacity: 0;
+  pointer-events: auto;
   transform: translateX(100%);
+  opacity: 0;
   transition: transform 0.28s cubic-bezier(0.4,0,0.2,1), opacity 0.28s ease;
 }
-#qi-popup.open {
-  opacity: 1;
-  transform: translateX(0);
-}
+.activity-panel.open .activity-panel-inner { transform: translateX(0); opacity: 1; }
+.activity-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* Lista única: descargas y notificaciones comparten scroll y estilos. */
+.activity-scroll #qi-list { padding: 10px 10px 3px; }
+.activity-scroll #updates-section .updates-popup-body { padding: 3px 10px 10px; }
+/* Scrollea el panel completo, no cada lista por separado. */
+.activity-scroll .updates-popup-body { overflow: visible; flex: 0 0 auto; }
 .qi-job {
   background: var(--raised, #18181f);
   border: 1px solid rgba(255,255,255,0.07);
   border-radius: 12px;
   padding: 8px 10px;
   display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   overflow: hidden;
 }
+.qi-job-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+/* La barra de progreso ocupa el ancho completo de la tarjeta. */
+.qi-job > .qi-progress-bar { height: 4px; }
+.qi-job > .qi-file-progress > .qi-progress-bar { height: 3px; }
 .qi-job-header {
   display: flex;
   align-items: center;
@@ -196,38 +214,6 @@
   line-height: 1.4;
   word-break: break-word;
 }
-.qi-empty {
-  text-align: center;
-  color: var(--muted, #7a7a8a);
-  padding: 16px;
-  font-size: 12px;
-}
-.qi-popup-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgba(255,255,255,0.07);
-  margin-bottom: 2px;
-}
-.qi-popup-title {
-  font-family: var(--ff-head, sans-serif);
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text, #e8e8f0);
-}
-.qi-close {
-  width: 24px; height: 24px;
-  border-radius: 6px;
-  border: 1px solid rgba(255,255,255,0.08);
-  background: transparent;
-  color: var(--muted, #7a7a8a);
-  font-size: 14px;
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  transition: background 0.15s, color 0.15s, transform 0.15s;
-}
-.qi-close:hover { background: rgba(255,255,255,0.07); color: var(--text); transform: rotate(90deg); }
 
 /* Badge del botón de descargas de la nav (solo Inicio) */
 #nav-downloads { position: relative; }
@@ -250,13 +236,12 @@
 
 @media (max-width: 640px) {
   #qi-indicator { right: 10px; }
-  #qi-popup {
+  .activity-panel-inner {
     top: auto; bottom: var(--bottom-nav-h, 0px);
     width: 100%; max-height: 72dvh;
     border-left: 0; border-top: 1px solid rgba(255,255,255,0.12);
     border-radius: 16px 16px 0 0;
     transform: translateY(100%);
-    overscroll-behavior: contain;
   }
-  #qi-popup.open { transform: translateY(0); }
+  .activity-panel.open .activity-panel-inner { transform: translateY(0); }
 }

@@ -11,7 +11,6 @@
     const navBottom = nav.getBoundingClientRect().bottom;
     const offset = navBottom + 10;
     document.documentElement.style.setProperty('--qi-top', offset + 'px');
-    document.documentElement.style.setProperty('--qi-popup-top', (offset + 44) + 'px');
   }
 
   positionUnderNav();
@@ -34,19 +33,9 @@
     document.body.appendChild(indicator);
   }
 
-  // ── Crear popup ────────────────────────────────────────────────────────
-  let popup = document.getElementById('qi-popup');
-  if (!popup) {
-    popup = document.createElement('div');
-    popup.id = 'qi-popup';
-    popup.innerHTML = `
-      <div class="qi-popup-header">
-        <span class="qi-popup-title">Descargas recientes</span>
-        <button class="qi-close" id="qi-close-btn">×</button>
-      </div>
-      <div id="qi-list"></div>`;
-    document.body.appendChild(popup);
-  }
+  // ── Panel unificado (vive en _sidebar.html) ────────────────────────────
+  const panel      = document.getElementById('activity-panel');
+  const panelInner = panel ? panel.querySelector('.activity-panel-inner') : null;
 
   // En Inicio hay un botón en la nav que abre la barra; en el resto de páginas
   // se usa el pill flotante de siempre.
@@ -89,6 +78,7 @@
   let forceUntil       = 0;
   let popupOpen        = false;
   let hadActivity      = false;
+  let _queueKeys       = new Set();
 
   // ── Helpers ────────────────────────────────────────────────────────────
   function showIndicator() {
@@ -101,23 +91,47 @@
     indicator.classList.remove('visible');
     setTimeout(() => { indicator.style.display = 'none'; }, 250);
   }
-  function openPopup() {
+  function openPanel(section) {
+    if (!panel) return;
     popupOpen = true;
-    popup.style.display = 'flex';
-    requestAnimationFrame(() => requestAnimationFrame(() => popup.classList.add('open')));
+    panel.classList.add('open');
+    panel.setAttribute('aria-hidden', 'false');
+    // Refresca las notificaciones de capítulos al abrir, sin recargar la página.
+    window.Notifications?.refresh();
+    const target = document.getElementById(
+      section === 'notifications' ? 'updates-section' : 'qi-list'
+    );
+    target?.scrollIntoView({ block: 'nearest' });
   }
-  function closePopup() {
+  function closePanel() {
+    if (!panel) return;
     popupOpen = false;
-    popup.classList.remove('open');
-    setTimeout(() => { popup.style.display = 'none'; }, 220);
+    panel.classList.remove('open');
+    panel.setAttribute('aria-hidden', 'true');
   }
 
   function truncate(str, max = 28) {
     return str && str.length > max ? str.slice(0, max - 1) + '…' : (str || '');
   }
 
+  // Clave común para descargas y notificaciones de la misma serie: la carpeta
+  // local (local_id) o, si aún no existe, el content_ref.
+  function seriesKey(item) {
+    return item.local_id || item.content_ref || item.title || '';
+  }
+
+  function groupBySeries(items) {
+    const groups = new Map();
+    for (const item of items) {
+      const key = seriesKey(item);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    return [...groups.values()];
+  }
+
   // ── Construir HTML de un job ───────────────────────────────────────────
-  function buildJobHtml(job) {
+  function buildJobHtml(job, count = 1) {
     const isDownloading = job.status === 'downloading';
     const isFailed      = job.status === 'failed';
     const fp            = job.file_progress || null;
@@ -126,10 +140,11 @@
     const cap           = job.current_chapter || 0;
     const total         = job.total_chapters || '?';
 
-    let statusBadge = '';
-    if (isDownloading) statusBadge = `<span class="qi-job-status qi-status-downloading">Descargando</span>`;
-    else if (isFailed)  statusBadge = `<span class="qi-job-status qi-status-failed">Error</span>`;
-    else                statusBadge = `<span class="qi-job-status qi-status-pending">En cola</span>`;
+    let statusText  = 'En cola';
+    let statusClass = 'qi-status-pending';
+    if (isDownloading)      { statusText = 'Descargando'; statusClass = 'qi-status-downloading'; }
+    else if (isFailed)      { statusText = 'Error';       statusClass = 'qi-status-failed'; }
+    const statusBadge = `<span class="qi-job-status ${statusClass}">${statusText}${count > 1 ? ` · ${count}` : ''}</span>`;
 
     // Barra principal: progreso por capítulos. En descargas de 1 capítulo
     // (total_chapters <= 1) refleja el progreso del archivo en curso.
@@ -186,24 +201,59 @@
 
     return `
       <div class="qi-job">
-        ${coverHtml}
-        <div class="qi-job-body">
-          <div class="qi-job-header">
-            <span class="qi-job-title" title="${(job.title || '').replace(/"/g,'&quot;')}">${job.title || '—'}</span>
-            ${statusBadge}
+        <div class="qi-job-main">
+          ${coverHtml}
+          <div class="qi-job-body">
+            <div class="qi-job-header">
+              <span class="qi-job-title" title="${(job.title || '').replace(/"/g,'&quot;')}">${job.title || '—'}</span>
+              ${statusBadge}
+            </div>
+            ${errorHtml}
           </div>
-          ${progressHtml}
-          ${fileProgressHtml}
-          ${errorHtml}
         </div>
+        ${progressHtml}
+        ${fileProgressHtml}
       </div>`;
+  }
+
+  // Una tarjeta por serie: el job activo más avanzado representa al grupo y
+  // el contador indica cuántos capítulos hay entre manos.
+  function buildSeriesHtml(jobs) {
+    const active = jobs.filter(j => j.status === 'downloading');
+    const rest   = jobs.filter(j => j.status !== 'downloading');
+    const primary = active.length
+      ? active.reduce((a, b) => ((b.progress || 0) > (a.progress || 0) ? b : a), active[0])
+      : rest[0];
+    return primary ? buildJobHtml(primary, jobs.length) : '';
+  }
+
+  // Descarga terminada: se muestra como una notificación más, con enlace a
+  // la serie local y botón para descartarla.
+  function buildCompletedHtml(job) {
+    const href = job.local_id
+      ? `/serie/${job.type}/local/${encodeURIComponent(job.local_id)}`
+      : '';
+    const coverHtml = job.cover
+      ? `<img class="cover-thumb" src="${window.imageSrc ? window.imageSrc(job.cover) : job.cover}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      : '';
+    return `<div class="updates-popup-item qi-completed" data-ref="${job.content_ref}" data-local="${job.local_id || ''}"${href ? ` data-href="${href}"` : ''}>
+      <div class="updates-popup-item-top">
+        ${coverHtml}
+        <div class="updates-popup-info">
+          <span class="updates-popup-title">${job.title || '—'}</span>
+          <span class="updates-popup-chs"><i class="fas fa-check" style="margin-right:4px; color:#4ade80;"></i>Descarga completada</span>
+        </div>
+        <button class="updates-popup-dismiss qi-completed-dismiss" data-ref="${job.content_ref}" title="Eliminar">&times;</button>
+      </div>
+    </div>`;
   }
 
   // ── Renderizar datos de cola (desde fetch o broadcast) ────────────────
   function _applyQueueData(data) {
-    const active  = data.active  || [];
-    const pending = (data.queue  || []).filter(j => j.status === 'pending');
-    const failed  = (data.queue  || []).filter(j => j.status === 'failed');
+    const active    = data.active    || [];
+    const pending   = (data.queue    || []).filter(j => j.status === 'pending');
+    const failed    = (data.queue    || []).filter(j => j.status === 'failed');
+    const completed = data.completed || [];
 
     const hasActivity = active.length > 0 || pending.length > 0;
     const label       = document.getElementById('qi-label');
@@ -233,12 +283,34 @@
 
     const listDiv = document.getElementById('qi-list');
     if (listDiv) {
-      // Solo las últimas descargas (activas primero, luego en cola), cap a 5.
-      const latest = [...active, ...pending, ...failed].slice(0, 5);
-      listDiv.innerHTML = latest.length
-        ? latest.map(buildJobHtml).join('')
-        : `<div class="qi-empty"><i class="fas fa-check-circle" style="margin-right:6px; color:#4ade80;"></i>Sin actividad</div>`;
+      const jobs   = [...active, ...pending, ...failed];
+      const groups = groupBySeries(jobs);
+      const activeKeys = new Set(groups.map(g => seriesKey(g[0])));
+
+      // Una serie con descarga en curso/cola no repite su tarjeta de
+      // descarga terminada ni su notificación de capítulos nuevos.
+      const latest = groups.slice(0, 5);
+      const completedBySeries = new Map();
+      for (const job of completed) {
+        const key = seriesKey(job);
+        if (!activeKeys.has(key) && !completedBySeries.has(key)) {
+          completedBySeries.set(key, job);
+        }
+      }
+
+      const html =
+        latest.map(buildSeriesHtml).join('') +
+        [...completedBySeries.values()].map(buildCompletedHtml).join('');
+      listDiv.innerHTML = html;
+
+      _queueKeys = new Set([
+        ...activeKeys,
+        ...completedBySeries.keys(),
+      ]);
     }
+
+    // Las notificaciones de una serie que ya tiene tarjeta en la cola se ocultan.
+    window.Notifications?.sync?.();
 
     return hasActivity;
   }
@@ -271,7 +343,10 @@
       } else if (Date.now() < forceUntil) {
         scheduleNext(2000);
       } else {
-        clearPolling();
+        // ponytail: poll lento en reposo para ver jobs encolados en segundo
+        // plano (auto-descargas del watcher). Si molesta, pasar a SSE
+        // CHANNEL_DOWNLOADS (ya existe el endpoint, nadie emite).
+        scheduleNext(5000);
       }
     } catch (err) {
       console.error('queue-indicator:', err);
@@ -289,25 +364,49 @@
   }
 
   // ── Eventos ────────────────────────────────────────────────────────────
-  function togglePopup(e) {
-    if (e) e.stopPropagation();
-    if (popupOpen) closePopup();
-    else { fetchQueueStatus().then(openPopup); }
+  function togglePanel(section) {
+    if (popupOpen) { closePanel(); return; }
+    fetchQueueStatus().then(() => openPanel(section));
   }
 
-  indicator.addEventListener('click', togglePopup);
-  downloadBtn?.addEventListener('click', togglePopup);
+  indicator.addEventListener('click', e => { e.stopPropagation(); togglePanel('downloads'); });
+  downloadBtn?.addEventListener('click', e => { e.stopPropagation(); togglePanel('downloads'); });
 
-  document.getElementById('qi-close-btn')?.addEventListener('click', closePopup);
+  document.getElementById('activity-close-btn')?.addEventListener('click', closePanel);
+
+  // Descargas terminadas: clic → serie local; × → descartar el aviso.
+  document.getElementById('qi-list')?.addEventListener('click', async (e) => {
+    const item = e.target.closest('.qi-completed');
+    if (!item) return;
+    if (e.target.closest('.qi-completed-dismiss')) {
+      e.stopPropagation();
+      item.remove();
+      await Promise.all([
+        api.post('/api/queue/dismiss', { content_ref: item.dataset.ref }).catch(() => {}),
+        // Descarta también el aviso de capítulos nuevos oculto bajo esta tarjeta.
+        window.Notifications?.acknowledgeForSeries?.(item.dataset.local),
+      ]);
+      fetchQueueStatus();
+      return;
+    }
+    if (item.dataset.href) window.location.href = item.dataset.href;
+  });
 
   document.addEventListener('click', e => {
-    if (popupOpen && !indicator.contains(e.target) && !popup.contains(e.target)
-        && !(downloadBtn && downloadBtn.contains(e.target)))
-      closePopup();
+    if (!popupOpen) return;
+    if (panelInner && panelInner.contains(e.target)) return;
+    if (indicator.contains(e.target)) return;
+    if (downloadBtn && downloadBtn.contains(e.target)) return;
+    closePanel();
   });
 
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && popupOpen) closePopup();
+    if (e.key === 'Escape' && popupOpen) closePanel();
+  });
+
+  // Los timers se estrangulan en pestañas ocultas: refresca al volver.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) fetchQueueStatus();
   });
 
   // ── API pública ────────────────────────────────────────────────────────
@@ -316,6 +415,17 @@
     showIndicator();
     clearPolling();
     fetchQueueStatus();
+  };
+
+  // Abre el panel desde otras partes (campana de notificaciones).
+  window.ActivityPanel = {
+    open(section) {
+      if (popupOpen) { openPanel(section); return; }
+      fetchQueueStatus().then(() => openPanel(section));
+    },
+    close: closePanel,
+    isOpen: () => popupOpen,
+    queueKeys: () => _queueKeys,
   };
 
   // ── Arrancar ───────────────────────────────────────────────────────────
