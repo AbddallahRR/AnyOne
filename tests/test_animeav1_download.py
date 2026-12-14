@@ -56,6 +56,7 @@ def test_download_falls_back_to_pixeldrain(monkeypatch, tmp_path):
                               'https://pixeldrain.com/', 'https://pixeldrain.com')
 
     monkeypatch.setattr(src, '_resolve_pixeldrain', fake_resolve)
+    monkeypatch.setattr(src, '_probe_range', lambda url, headers: (False, None))
     monkeypatch.setattr(src, '_download_curl', lambda url, path, **kw: path)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '1', str(tmp_path), '1')
@@ -86,6 +87,7 @@ def test_download_prioritizes_mp4upload_over_pixeldrain(monkeypatch, tmp_path):
 
     monkeypatch.setattr(src, '_resolve_mp4upload', fake_mp4)
     monkeypatch.setattr(src, '_resolve_pixeldrain', fake_pixel)
+    monkeypatch.setattr(src, '_probe_range', lambda url, headers: (False, None))
     monkeypatch.setattr(src, '_download_curl', lambda url, path, **kw: path)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '1', str(tmp_path), '1')
@@ -127,6 +129,7 @@ def test_download_falls_back_to_transferit(monkeypatch, tmp_path):
         return path
 
     monkeypatch.setattr(src, '_resolve_transferit', fake_resolve)
+    monkeypatch.setattr(src, '_probe_range', lambda url, headers: (False, None))
     monkeypatch.setattr(src, '_download_curl', fake_curl)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '13', str(tmp_path), '13')

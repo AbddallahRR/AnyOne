@@ -11,8 +11,8 @@ def test_page_url_accepts_direct_and_base64_remote():
 
 
 def test_provider_engine_per_host():
-    assert _PROVIDERS[_norm('Mp4 Upload')][1] == 'multipart'
+    assert _PROVIDERS[_norm('Mp4 Upload')][1] == 'curl'
     assert _PROVIDERS[_norm('Streamwish')][1] == 'hls'
-    assert _PROVIDERS[_norm('Mediafire')][1] == 'stream'
+    assert _PROVIDERS[_norm('Mediafire')][1] == 'curl'
     assert _PROVIDERS[_norm('PDrain')][1] == 'curl'
     assert _PROVIDERS[_norm('TransferIt')][1] == 'curl'
