@@ -5,31 +5,28 @@ import json
 import logging
 import os
 import re
-import subprocess
 from collections import OrderedDict
 from typing import Any
-from urllib.parse import quote_plus, urlsplit
+from urllib.parse import quote_plus
 
 from bs4 import BeautifulSoup
 
-from core.http_pool import HTTP_TIMEOUT, HttpPool
+from core.http_pool import HttpPool
 from core.models import Chapter, EpisodeLink, EpisodeLinks, SearchResult, SeriesDetails, chapter_to_filename
 
 from . import BaseSource
 from .common import HttpClientMixin
-from .jkanime import _MP4UPLOAD_ORIGIN, _MP4UPLOAD_REFERER, JkanimeSource
+from .downloads import DownloadMixin
 
 logger = logging.getLogger(__name__)
 
 _STREAM_SERVERS = {'hls', 'voe', 'byse', 'upnshare', 'streamwish', 'vidhide', 'mixdrop', 'streamtape', 'doodstream', 'zilla', 'player'}
 
 
-class AnimeAV1Source(HttpClientMixin, BaseSource):
+class AnimeAV1Source(HttpClientMixin, DownloadMixin, BaseSource):
     type = 'anime'
     label = 'AnimeAV1'
     BASE_URL = "https://animeav1.com"
-
-    _run_curl_with_progress = JkanimeSource._run_curl_with_progress
 
     _episode_html_cache: OrderedDict[str, str] = OrderedDict()
     _serie_page_cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
@@ -455,92 +452,6 @@ class AnimeAV1Source(HttpClientMixin, BaseSource):
     # Download
     # -----------------------------------------------------------------------
 
-    def _mp4upload_direct(self, page_url: str) -> str:
-        """Resuelve la URL directa de MP4Upload con yt-dlp.
-
-        MP4Upload solo expone el vídeo en su URL /embed-<id>.html; la URL
-        corta que publica AnimeAV1 se traduce a ese formato.
-        """
-        m = re.search(r'mp4upload\.com/(?:embed-)?([a-z0-9]+?)(?:\.html)?/?$', page_url)
-        if not m:
-            raise Exception(f"MP4Upload: URL no reconocida: {page_url}")
-        embed_url = f"https://www.mp4upload.com/embed-{m.group(1)}.html"
-        try:
-            result = subprocess.run(
-                ['yt-dlp', '-g', '--no-warnings',
-                 '--referer', _MP4UPLOAD_REFERER,
-                 '--add-header', f'Origin:{_MP4UPLOAD_ORIGIN}',
-                 embed_url],
-                capture_output=True, text=True, timeout=60, check=False,
-            )
-        except FileNotFoundError:
-            raise Exception("yt-dlp no está instalado")
-
-        direct = (result.stdout or '').strip().split('\n')[0]
-        if result.returncode != 0 or not direct.startswith('http'):
-            raise Exception(f"MP4Upload: yt-dlp falló: {(result.stderr or '').strip()}")
-        JkanimeSource._validate_mp4upload_url(self, direct)
-        return direct
-
-    _TRANSFERIT_API = 'https://bt7.api.mega.co.nz/cs'
-
-    def _transferit_call(self, xh: str, payload: dict) -> dict:
-        resp = self.scraper.post(
-            f"{self._TRANSFERIT_API}?id=1&x={xh}",
-            json=[payload],
-            headers={'Origin': 'https://transfer.it', 'Referer': 'https://transfer.it/'},
-            timeout=HTTP_TIMEOUT,
-        )
-        data = resp.json()
-        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
-            raise Exception(f"TransferIt: respuesta inválida: {data}")
-        return data[0]
-
-    def _transferit_direct(self, page_url: str) -> tuple[str, int | None]:
-        """Resuelve un enlace transfer.it con la misma API MEGA del sitio."""
-        m = re.search(r'transfer\.it/t/([\w-]+)', page_url)
-        if not m:
-            raise Exception(f"TransferIt: URL no reconocida: {page_url}")
-        xh = m.group(1)
-        info = self._transferit_call(xh, {'a': 'xi', 'xh': xh})
-        if info.get('pw'):
-            raise Exception("TransferIt: el enlace está protegido con contraseña")
-
-        nodes = self._transferit_call(xh, {'a': 'f', 'c': 1, 'r': 1}).get('f') or []
-        files = [n for n in nodes if n.get('t') == 0]
-        if len(files) == 1:
-            handle, size = files[0]['h'], files[0].get('s')
-        elif files and info.get('z'):
-            # Carpeta con varios archivos: el servidor solo ofrece el zip
-            handle, size = info['z'], (info.get('size') or [None])[0]
-        else:
-            raise Exception("TransferIt: no se encontró el archivo")
-        return f"{self._TRANSFERIT_API}/g?x={xh}&n={handle}&fn=video.mp4", size
-
-    def _download_direct(self, server: str, page_url: str) -> tuple[str, str, str, int | None]:
-        """Devuelve (url directa, referer, origin, tamaño) de un servidor."""
-        if server == 'mp4upload':
-            return self._mp4upload_direct(page_url), _MP4UPLOAD_REFERER, _MP4UPLOAD_ORIGIN, None
-        if server == 'transfer.it':
-            url, size = self._transferit_direct(page_url)
-            return url, 'https://transfer.it/', 'https://transfer.it', size
-        m = re.search(r'pixeldrain\.com/u/([\w-]+)', page_url)
-        if not m:
-            raise Exception(f"Pixeldrain: URL no reconocida: {page_url}")
-        return (f"https://pixeldrain.com/api/file/{m.group(1)}?download",
-                'https://pixeldrain.com/', 'https://pixeldrain.com', None)
-
-    def _remote_size(self, url: str, referer: str, origin: str) -> int | None:
-        try:
-            head = self.scraper.head(url, headers={
-                **self._headers,
-                'Referer': referer,
-                'Origin': origin,
-            }, timeout=HTTP_TIMEOUT)
-            return int(head.headers.get('content-length') or 0) or None
-        except Exception:
-            return None
-
     def download_chapter_sync(self, content_id: str, chapter_id: str, dest_folder: str,
                               chapter_number: str | None = None, progress_cb=None) -> str:
         links = self.get_episode_links(content_id, chapter_id)
@@ -567,23 +478,9 @@ class AnimeAV1Source(HttpClientMixin, BaseSource):
             if idx and os.path.exists(filepath):
                 # No reanudar un parcial con datos de otro servidor
                 os.remove(filepath)
-            # Token del CDN de corta vida: re-resolver una vez si falla
-            for attempt in range(2):
-                try:
-                    direct, referer, origin, expected = self._download_direct(server, page_url)
-                    # TransferIt ya informa el tamaño; evitar un HEAD que no responde
-                    size = expected or self._remote_size(direct, referer, origin)
-                    if size and os.path.exists(filepath) and os.path.getsize(filepath) == size:
-                        logger.info(f"AnimeAV1: archivo ya completo, reutilizando: {filepath}")
-                        return filepath
-                    return JkanimeSource._download_curl(
-                        self, direct, filepath,
-                        referer=referer,
-                        origin=origin,
-                        progress_cb=progress_cb,
-                        expected=expected,
-                    )
-                except Exception as exc:
-                    last_error = exc
-                    logger.warning(f"AnimeAV1: {server} intento {attempt + 1} falló ({exc}), reintentando")
+            try:
+                return self.download_video(server, page_url, filepath, progress_cb)
+            except Exception as exc:
+                last_error = exc
+                logger.warning(f"AnimeAV1: {server} falló ({exc})")
         raise Exception(f"AnimeAV1: no se pudo descargar el capítulo: {last_error}")
