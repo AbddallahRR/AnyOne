@@ -1,6 +1,6 @@
 from core.models import EpisodeLink, EpisodeLinks
 from sources.animeav1 import AnimeAV1Source
-from sources.jkanime import JkanimeSource
+from sources.downloads import DownloadTarget
 
 
 def test_download_uses_only_sub_mp4upload(monkeypatch, tmp_path):
@@ -16,16 +16,12 @@ def test_download_uses_only_sub_mp4upload(monkeypatch, tmp_path):
 
     used = {}
 
-    def fake_direct(url):
+    def fake_resolve(url):
         used['url'] = url
         return 'https://cdn.example/video.mp4'
 
-    monkeypatch.setattr(src, '_mp4upload_direct', fake_direct)
-    monkeypatch.setattr(src, '_remote_size', lambda *a: None)
-    monkeypatch.setattr(
-        JkanimeSource, '_download_curl',
-        lambda self, url, path, **kw: path,
-    )
+    monkeypatch.setattr(src, '_resolve_mp4upload', fake_resolve)
+    monkeypatch.setattr(src, '_download_curl_multipart', lambda url, path, **kw: path)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '1', str(tmp_path), '1')
 
@@ -54,13 +50,14 @@ def test_download_falls_back_to_pixeldrain(monkeypatch, tmp_path):
     )
     used = {}
 
-    def fake_direct(server, url):
-        used['server'] = server
-        return 'https://cdn.example/video.mp4', 'https://pixeldrain.com/', 'https://pixeldrain.com', None
+    def fake_resolve(url):
+        used['server'] = 'pixeldrain'
+        return DownloadTarget('https://cdn.example/video.mp4',
+                              'https://pixeldrain.com/', 'https://pixeldrain.com')
 
-    monkeypatch.setattr(src, '_download_direct', fake_direct)
-    monkeypatch.setattr(src, '_remote_size', lambda *a: None)
-    monkeypatch.setattr(JkanimeSource, '_download_curl', lambda self, url, path, **kw: path)
+    monkeypatch.setattr(src, '_resolve_pixeldrain', fake_resolve)
+    monkeypatch.setattr(src, '_probe_range', lambda url, headers: (False, None))
+    monkeypatch.setattr(src, '_download_curl', lambda url, path, **kw: path)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '1', str(tmp_path), '1')
 
@@ -79,15 +76,19 @@ def test_download_prioritizes_mp4upload_over_pixeldrain(monkeypatch, tmp_path):
     )
     order = []
 
-    def fake_direct(server, url):
-        order.append(server)
-        if server == 'mp4upload':
-            raise Exception('token muerto')
-        return 'https://cdn.example/video.mp4', 'https://pixeldrain.com/', 'https://pixeldrain.com', None
+    def fake_mp4(url):
+        order.append('mp4upload')
+        raise Exception('token muerto')
 
-    monkeypatch.setattr(src, '_download_direct', fake_direct)
-    monkeypatch.setattr(src, '_remote_size', lambda *a: None)
-    monkeypatch.setattr(JkanimeSource, '_download_curl', lambda self, url, path, **kw: path)
+    def fake_pixel(url):
+        order.append('pixeldrain')
+        return DownloadTarget('https://cdn.example/video.mp4',
+                              'https://pixeldrain.com/', 'https://pixeldrain.com')
+
+    monkeypatch.setattr(src, '_resolve_mp4upload', fake_mp4)
+    monkeypatch.setattr(src, '_resolve_pixeldrain', fake_pixel)
+    monkeypatch.setattr(src, '_probe_range', lambda url, headers: (False, None))
+    monkeypatch.setattr(src, '_download_curl', lambda url, path, **kw: path)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '1', str(tmp_path), '1')
 
@@ -119,17 +120,17 @@ def test_download_falls_back_to_transferit(monkeypatch, tmp_path):
     )
     captured = {}
 
-    def fake_direct(server, url):
-        assert server == 'transfer.it'
-        return ('https://cdn.example/video.mp4', 'https://transfer.it/',
-                'https://transfer.it', 999)
+    def fake_resolve(url):
+        return DownloadTarget('https://cdn.example/video.mp4', 'https://transfer.it/',
+                              'https://transfer.it', 999)
 
-    def fake_curl(self, url, path, **kw):
+    def fake_curl(url, path, **kw):
         captured.update(kw)
         return path
 
-    monkeypatch.setattr(src, '_download_direct', fake_direct)
-    monkeypatch.setattr(JkanimeSource, '_download_curl', fake_curl)
+    monkeypatch.setattr(src, '_resolve_transferit', fake_resolve)
+    monkeypatch.setattr(src, '_probe_range', lambda url, headers: (False, None))
+    monkeypatch.setattr(src, '_download_curl', fake_curl)
 
     out = src.download_chapter_sync('yomi-no-tsugai', '13', str(tmp_path), '13')
 

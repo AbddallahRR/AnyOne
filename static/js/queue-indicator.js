@@ -86,7 +86,7 @@
   let forceUntil       = 0;
   let popupOpen        = false;
   let hadActivity      = false;
-  let _lastListHtml    = null;
+  let _lastListSignature = null;
   let _queueKeys       = new Set();
 
   // ── Helpers ────────────────────────────────────────────────────────────
@@ -148,65 +148,56 @@
     return [...groups.values()];
   }
 
-  // ── Construir HTML de un job ───────────────────────────────────────────
-  function buildJobHtml(job, count = 1) {
+  // Job que representa al grupo: el activo más avanzado o, si no hay
+  // activos, el primero de los pendientes/fallidos.
+  function pickPrimary(jobs) {
+    const active = jobs.filter(j => j.status === 'downloading');
+    const rest   = jobs.filter(j => j.status !== 'downloading');
+    return active.length
+      ? active.reduce((a, b) => ((b.progress || 0) > (a.progress || 0) ? b : a), active[0])
+      : rest[0];
+  }
+
+  // Progreso vivo de un job: resplandor, indeterminado y texto accesible.
+  function getJobProgress(job) {
     const isDownloading = job.status === 'downloading';
-    const isFailed      = job.status === 'failed';
     const fp            = job.file_progress || null;
     const singleChapter = !job.total_chapters || job.total_chapters <= 1;
     const pct           = job.progress || 0;
     const cap           = job.current_chapter || 0;
     const total         = job.total_chapters || '?';
 
-    let statusText  = 'En cola';
-    let statusClass = 'qi-status-pending';
-    if (isDownloading)      { statusText = 'Descargando'; statusClass = 'qi-status-downloading'; }
-    else if (isFailed)      { statusText = 'Error';       statusClass = 'qi-status-failed'; }
-    const statusBadge = `<span class="qi-job-status ${statusClass}">${statusText}${count > 1 ? ` · ${count}` : ''}</span>`;
-
-    // Barra principal: progreso por capítulos. En descargas de 1 capítulo
-    // (total_chapters <= 1) refleja el progreso del archivo en curso.
-    let mainPct  = pct;
-    let mainText = `Cap. ${cap}/${total}`;
-    let mainIndeterminate = false;
-    if (isDownloading && singleChapter && fp) {
-      mainText           = fp.label || 'Descargando…';
-      mainIndeterminate  = !!fp.indeterminate;
-      if (!mainIndeterminate) mainPct = fp.percent;
-    }
-
-    let progressHtml = '';
+    // En descargas de 1 capítulo usa el avance del archivo en curso; en
+    // series, el avance por capítulos.
+    let glowPct       = pct;
+    let indeterminate = false;
+    let progressText  = '';
     if (isDownloading) {
-      const fill = mainIndeterminate
-        ? '<div class="qi-progress-fill"></div>'
-        : `<div class="qi-progress-fill" style="width:${mainPct}%"></div>`;
-      progressHtml = `
-        <div class="qi-progress-bar${mainIndeterminate ? ' indeterminate' : ''}">
-          ${fill}
-        </div>
-        <div class="qi-progress-text">
-          <span>${mainText}</span>
-          <span>${mainIndeterminate ? '…' : mainPct + '%'}</span>
-        </div>`;
-    }
-
-    // Barra del archivo en curso (descargas de serie con progreso de bytes)
-    let fileProgressHtml = '';
-    if (isDownloading && !singleChapter && fp) {
-      if (fp.indeterminate) {
-        fileProgressHtml = `
-          <div class="qi-file-progress">
-            <div class="qi-progress-bar indeterminate"><div class="qi-progress-fill"></div></div>
-            <div class="qi-progress-text"><span>${fp.label || 'Descargando…'}</span><span>…</span></div>
-          </div>`;
+      if (singleChapter && fp) {
+        indeterminate = !!fp.indeterminate;
+        if (!indeterminate) glowPct = fp.percent;
+        progressText = `${fp.label || 'Descargando'} ${indeterminate ? '…' : fp.percent + '%'}`;
       } else {
-        fileProgressHtml = `
-          <div class="qi-file-progress">
-            <div class="qi-progress-bar"><div class="qi-progress-fill" style="width:${fp.percent}%"></div></div>
-            <div class="qi-progress-text"><span>${fp.label || 'Descargando…'}</span><span>${fp.percent}%</span></div>
-          </div>`;
+        progressText = `Cap. ${cap}/${total} · ${pct}%`;
       }
     }
+    glowPct = Math.max(0, Math.min(100, glowPct || 0));
+    return { glowPct, indeterminate, progressText };
+  }
+
+  // ── Construir HTML de un job ───────────────────────────────────────────
+  function buildJobHtml(job, count = 1) {
+    const isDownloading = job.status === 'downloading';
+    const isFailed      = job.status === 'failed';
+    const { glowPct, indeterminate, progressText } = getJobProgress(job);
+
+    let statusText  = 'En cola';
+    let statusClass = 'qi-status-pending';
+    if (isFailed) { statusText = 'Error'; statusClass = 'qi-status-failed'; }
+    // El badge de "Descargando" sobra: el resplandor ya marca el avance.
+    const statusBadge = isDownloading
+      ? ''
+      : `<span class="qi-job-status ${statusClass}">${statusText}${count > 1 ? ` · ${count}` : ''}</span>`;
 
     let errorHtml = '';
     if (isFailed && job.error) {
@@ -218,30 +209,23 @@
       : ''
 
     return `
-      <div class="qi-job">
+      <div class="qi-job${isDownloading ? ' qi-job--no-status' : ''}${indeterminate ? ' qi-indeterminate' : ''}" style="--qi-progress:${glowPct}%">
+        ${statusBadge}
         <div class="qi-job-main">
           ${coverHtml}
           <div class="qi-job-body">
-            <div class="qi-job-header">
-              <span class="qi-job-title" title="${(job.title || '').replace(/"/g,'&quot;')}">${job.title || '—'}</span>
-              ${statusBadge}
-            </div>
+            <span class="qi-job-title" title="${(job.title || '').replace(/"/g,'&quot;')}">${job.title || '—'}</span>
+            <span class="sr-only qi-progress-sr">${progressText}</span>
             ${errorHtml}
           </div>
         </div>
-        ${progressHtml}
-        ${fileProgressHtml}
       </div>`;
   }
 
   // Una tarjeta por serie: el job activo más avanzado representa al grupo y
   // el contador indica cuántos capítulos hay entre manos.
   function buildSeriesHtml(jobs) {
-    const active = jobs.filter(j => j.status === 'downloading');
-    const rest   = jobs.filter(j => j.status !== 'downloading');
-    const primary = active.length
-      ? active.reduce((a, b) => ((b.progress || 0) > (a.progress || 0) ? b : a), active[0])
-      : rest[0];
+    const primary = pickPrimary(jobs);
     return primary ? buildJobHtml(primary, jobs.length) : '';
   }
 
@@ -289,11 +273,20 @@
     const failed    = (data.queue    || []).filter(j => j.status === 'failed');
     const completed = data.completed || [];
 
+    // Tarjetas de descargas terminadas visibles en el panel (una por serie,
+    // ocultando las que ya tienen una descarga en curso/cola).
+    const jobs            = [...active, ...pending, ...failed];
+    const groups          = groupBySeries(jobs);
+    const activeKeys      = new Set(groups.map(g => seriesKey(g[0])));
+    const completedGroups = groupBySeries(completed)
+      .filter(g => !activeKeys.has(seriesKey(g[0])));
+
     const hasActivity = active.length > 0 || pending.length > 0;
     const label       = document.getElementById('qi-label');
     const countBadge  = document.getElementById('qi-count');
 
-    updateButtonBadge(active.length + pending.length);
+    // Badge: trabajos en curso/cola + tarjetas de descargas terminadas sin descartar.
+    updateButtonBadge(active.length + pending.length + completedGroups.length);
 
     if (active.length > 0) {
       const best = active.reduce((a, b) => (a.progress > b.progress ? a : b), active[0]);
@@ -317,24 +310,36 @@
 
     const listDiv = document.getElementById('qi-list');
     if (listDiv) {
-      const jobs   = [...active, ...pending, ...failed];
-      const groups = groupBySeries(jobs);
-      const activeKeys = new Set(groups.map(g => seriesKey(g[0])));
-
       // Una serie con descarga en curso/cola no repite su tarjeta de
       // descarga terminada ni su notificación de capítulos nuevos.
       const latest = groups.slice(0, 5);
-      const completedGroups = groupBySeries(completed)
-        .filter(g => !activeKeys.has(seriesKey(g[0])));
 
-      const html =
-        latest.map(buildSeriesHtml).join('') +
-        completedGroups.map(buildCompletedCard).join('');
-      // No reemplazar el DOM si nada cambió: evita el parpadeo del polling.
-      if (html !== _lastListHtml) {
-        _lastListHtml = html;
+      const completedHtml = completedGroups.map(buildCompletedCard).join('');
+      const html = latest.map(buildSeriesHtml).join('') + completedHtml;
+      // La firma ignora el progreso vivo (cambia cada poll): el DOM solo se
+      // reconstruye cuando cambia la estructura (series, estados, capítulos).
+      const signature = JSON.stringify(latest.map(jobs => {
+        const p = pickPrimary(jobs);
+        return p ? [seriesKey(jobs[0]), jobs.length, p.status, p.title, p.cover, p.error] : null;
+      })) + completedHtml;
+      if (signature !== _lastListSignature) {
+        _lastListSignature = signature;
         listDiv.innerHTML = html;
       }
+      // Repintar solo el resplandor y el texto accesible sobre las tarjetas
+      // existentes: recrear el DOM cada 2 s redecodifica portadas y reinicia
+      // el backdrop-filter, lo que se ve como parpadeo del panel.
+      const cards = listDiv.querySelectorAll('.qi-job');
+      latest.forEach((jobs, i) => {
+        const job = pickPrimary(jobs);
+        const el  = cards[i];
+        if (!job || !el) return;
+        const { glowPct, indeterminate, progressText } = getJobProgress(job);
+        el.style.setProperty('--qi-progress', `${glowPct}%`);
+        el.classList.toggle('qi-indeterminate', indeterminate);
+        const sr = el.querySelector('.qi-progress-sr');
+        if (sr) sr.textContent = progressText;
+      });
 
       _queueKeys = new Set([
         ...activeKeys,
@@ -415,7 +420,7 @@
     if (e.target.closest('.qi-completed-dismiss')) {
       e.stopPropagation();
       item.remove();
-      _lastListHtml = null;
+      _lastListSignature = null;
       await Promise.all([
         api.post('/api/queue/dismiss', { content_ref: item.dataset.ref }).catch(() => {}),
         // Descarta también el aviso de capítulos nuevos oculto bajo esta tarjeta.

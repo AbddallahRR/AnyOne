@@ -6,13 +6,10 @@ import json
 import logging
 import os
 import re
-import shutil
-import subprocess
 import threading
 import time
 from collections import OrderedDict
 from urllib.parse import quote as _url_quote
-from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -23,6 +20,7 @@ from core.throttle import rate_limiter
 
 from . import BaseSource
 from .common import HttpClientMixin
+from .downloads import DownloadMixin
 
 logger = logging.getLogger(__name__)
 
@@ -36,102 +34,8 @@ _SERVER_PRIORITY = [
 # Servidores que soportan streaming directo (iframe embebible)
 _STREAM_SERVERS = {'streamwish', 'voe', 'vidhide', 'mixdrop', 'streamtape', 'doodstream'}
 
-# Cabeceras exigidas por el CDN de Mp4upload (sin Referer/Origin responde 403)
-_MP4UPLOAD_REFERER = 'https://www.mp4upload.com/'
-_MP4UPLOAD_ORIGIN  = 'https://www.mp4upload.com'
 
-# Timeouts
-_TIMEOUT_CURL = 1800   # 30 min por intento de descarga
-
-# Multi-threaded download
-_MP4UPLOAD_CHUNKS = 4
-_MP4UPLOAD_MIN_SIZE_FOR_MULTIPART = 1024 * 1024  # 1 MB
-
-
-def _split_packed_args(expr: str) -> list[str]:
-    """Divide los argumentos de un eval(function(...)('...',a,c,k,0,{})) respetando strings y paréntesis."""
-    parts: list[str] = []
-    depth, cur, in_str = 0, '', None
-    i = 0
-    while i < len(expr):
-        ch = expr[i]
-        if in_str is not None:
-            cur += ch
-            if ch == '\\':
-                i += 2 if i + 1 < len(expr) else 1
-                continue
-            if ch == in_str:
-                in_str = None
-            i += 1
-            continue
-        if ch in "'\"":
-            in_str, cur = ch, cur + ch
-            i += 1
-            continue
-        if ch == '(':
-            depth += 1
-        elif ch == ')':
-            depth -= 1
-        if ch == ',' and depth == 0:
-            parts.append(cur)
-            cur = ''
-        else:
-            cur += ch
-        i += 1
-    if cur.strip():
-        parts.append(cur)
-    return parts
-
-
-def _unpack_packed_js(html: str) -> list[str]:
-    """Desofusca bloques `eval(function(p,a,c,k,e,d){...return p}('...',a,c,k.split('|'),0,{}))`
-    (Dean Edwards packer). Devuelve cada bloque decodificado, no ejecuta nada."""
-    results: list[str] = []
-    pos = 0
-    while True:
-        idx = html.find("return p}('", pos)
-        if idx < 0:
-            break
-        parts = _split_packed_args(html[idx + 10: idx + 30000])
-        if len(parts) >= 4:
-            p = parts[0].strip()
-            if p.startswith("'") and p.endswith("'"):
-                p = p[1:-1].replace("\\'", "'")
-            try:
-                a = int(parts[1].strip())
-                c = int(parts[2].strip())
-            except ValueError:
-                pos = idx + 10
-                continue
-            k = parts[3].strip()
-            if k.startswith("'") and k.endswith("'"):
-                k = k[1:-1].replace("\\'", "'")
-            k_list = k.split('|')
-
-            def _packed_key(i: int) -> str:
-                s = ''
-                while True:
-                    r = i % a
-                    i //= a
-                    s = (chr(r + 29) if r > 35 else '0123456789abcdefghijklmnopqrstuvwxyz'[r]) + s
-                    if i == 0:
-                        break
-                return s
-
-            for i in range(c):
-                key = _packed_key(i)
-                val = k_list[i] if i < len(k_list) else key
-                p = re.sub(
-                    r'(?<![A-Za-z0-9_])' + re.escape(key) + r'(?![A-Za-z0-9_])',
-                    lambda m, v=val: v,
-                    p,
-                )
-            results.append(p)
-        pos = idx + 10
-    return results
-
-
-class JkanimeSource(HttpClientMixin, BaseSource):
+class JkanimeSource(HttpClientMixin, DownloadMixin, BaseSource):
     type = 'anime'
     label = 'JKanime'
     BASE_URL = "https://jkanime.net"
@@ -313,514 +217,40 @@ class JkanimeSource(HttpClientMixin, BaseSource):
                 urls.append(url)
         return urls
 
-    # -----------------------------------------------------------------------
-    # Descarga de archivo — helpers por servidor
-    # -----------------------------------------------------------------------
-
-    def _download_stream(self, url: str, filepath: str,
-                         referer: str | None = None, progress_cb=None) -> str:
-        """
-        Descarga un MP4 via requests con streaming.
-        Elimina el archivo si falla a mitad.
-        """
-        headers = {**self._headers}
-        if referer:
-            headers['Referer'] = referer
-
-        _cb_throttle = [0.0]
-        _cb_interval  = 0.5
-
-        def _emit(downloaded: int, total: int | None) -> None:
-            if not progress_cb:
-                return
-            now = time.monotonic()
-            if now - _cb_throttle[0] >= _cb_interval:
-                _cb_throttle[0] = now
-                progress_cb(downloaded, total, 'Descargando video')
-
-        with HttpPool.get_session().get(url, headers=headers, stream=True, timeout=60) as r:
-            r.raise_for_status()
-            total = int(r.headers.get('content-length', 0)) or None
-            downloaded = 0
-            with open(filepath, 'wb') as f:
-                for chunk in r.iter_content(8192):
-                    if chunk:
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        if total:
-                            logger.debug(f"Progreso: {downloaded/total*100:.1f}%")
-                        _emit(downloaded, total)
-        return filepath
-
-    def _run_curl_with_progress(self, cmd: list[str], filepath: str,
-                                expected: int | None, progress_cb, timeout: int) -> None:
-        """Ejecuta curl (Popen) y reporta progreso muestreando el tamaño del archivo."""
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.monotonic() + timeout
-        try:
-            while True:
-                try:
-                    rc = proc.wait(timeout=1)
-                    break
-                except subprocess.TimeoutExpired:
-                    if time.monotonic() >= deadline:
-                        proc.kill()
-                        proc.wait()
-                        raise subprocess.TimeoutExpired(cmd, timeout)
-                    if progress_cb:
-                        size = os.path.getsize(filepath) if os.path.exists(filepath) else 0
-                        progress_cb(size, expected, 'Descargando video')
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-        if rc != 0:
-            raise subprocess.CalledProcessError(rc, cmd)
-
-    def _download_curl(self, url: str, filepath: str,
-                       referer: str = 'https://www.mp4upload.com/',
-                       origin: str  = 'https://www.mp4upload.com',
-                       progress_cb=None, expected: int | None = None) -> str:
-        """
-        Descarga con curl. Soporta reanudación (-C -).
-        Reintenta una vez si el archivo queda incompleto.
-        """
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-
-        cmd = [
-            'curl', '-L', '-k', '-C', '-',
-            '-o', filepath,
-            '--fail', '--progress-bar',
-            '--connect-timeout', '60',
-            '--max-time', str(_TIMEOUT_CURL),
-            '--header', f'User-Agent: {self.UA}',
-            '--header', f'Referer: {referer}',
-            '--header', f'Origin: {origin}',
-            '--header', 'Accept: */*',
-            url,
-        ]
-
-        # Tamaño esperado (para verificar integridad)
-        if expected is None:
-            try:
-                head = self.scraper.head(
-                    url,
-                    headers={**self._headers, 'Referer': referer, 'Origin': origin},
-                    timeout=HTTP_TIMEOUT,
-                )
-                if head.status_code == 200:
-                    expected = int(head.headers.get('content-length', 0)) or None
-            except Exception:
-                pass
-
-        for attempt in range(2):
-            try:
-                self._run_curl_with_progress(cmd, filepath, expected, progress_cb, _TIMEOUT_CURL)
-            except subprocess.TimeoutExpired:
-                logger.warning(f"curl timeout en intento {attempt + 1}")
-                if attempt == 1:
-                    raise Exception("Descarga incompleta tras dos intentos (timeout)")
-                continue
-            except subprocess.CalledProcessError as exc:
-                raise Exception(f"curl error: {exc}") from exc
-
-            # Verificar tamaño
-            actual = os.path.getsize(filepath) if os.path.exists(filepath) else 0
-            if expected and actual < expected:
-                logger.warning(f"Archivo incompleto ({actual}/{expected} bytes), reintentando…")
-                continue
-
-            # Verificar que el archivo es un video real (magic bytes MP4: ftyp en offset 4)
-            if actual < 10240:
-                logger.warning(f"Archivo demasiado pequeño ({actual} bytes), probablemente no es video")
-                if os.path.exists(filepath):
-                    os.remove(filepath)
-                raise Exception(f"Descarga inválida: archivo de {actual} bytes no es un video válido")
-            try:
-                with open(filepath, 'rb') as f:
-                    magic = f.read(12)
-            except (OSError, IOError):
-                break
-            if len(magic) >= 8 and magic[4:8] != b'ftyp':
-                logger.warning(f"Archivo no es MP4 válido (magic: {magic[:8]!r})")
-                os.remove(filepath)
-                raise Exception("Descarga inválida: el archivo no tiene formato MP4")
-
-            break
-
-        return filepath
-
-    def _download_curl_multipart(self, url: str, filepath: str,
-                                  referer: str = 'https://www.mp4upload.com/',
-                                  origin: str  = 'https://www.mp4upload.com',
-                                  progress_cb=None, expected: int | None = None) -> str:
-        """
-        Descarga multi-parte con curl: divide el archivo en N rangos y los
-        descarga en paralelo. Si falla (416, 403, sin content-length, timeout),
-        cae a _download_curl de un solo hilo.
-        """
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-
-        # Obtener tamaño si no se pasó
-        if expected is None:
-            try:
-                head = self.scraper.head(
-                    url,
-                    headers={**self._headers, 'Referer': referer, 'Origin': origin},
-                    timeout=HTTP_TIMEOUT,
-                )
-                if head.status_code == 200:
-                    expected = int(head.headers.get('content-length', 0)) or None
-            except Exception:
-                pass
-
-        # Fallback a single-stream si no hay tamaño o es muy pequeño
-        if not expected or expected < _MP4UPLOAD_MIN_SIZE_FOR_MULTIPART:
-            logger.debug(f"Mp4upload multipart: sin size o <1MB ({expected}), fallback a single-stream")
-            return self._download_curl(url, filepath, referer, origin, progress_cb, expected)
-
-        # Calcular rangos
-        chunk_size = expected // _MP4UPLOAD_CHUNKS
-        ranges = []
-        for i in range(_MP4UPLOAD_CHUNKS):
-            start = i * chunk_size
-            end = expected - 1 if i == _MP4UPLOAD_CHUNKS - 1 else (i + 1) * chunk_size - 1
-            ranges.append((start, end))
-
-        part_files = [f"{filepath}.part{i}" for i in range(_MP4UPLOAD_CHUNKS)]
-        downloaded_total = [0] * _MP4UPLOAD_CHUNKS  # mutable para closure
-
-        _cb_throttle = [0.0]
-        _cb_interval = 0.5
-
-        def _emit_chunk_progress(chunk_idx: int, chunk_downloaded: int) -> None:
-            if not progress_cb:
-                return
-            now = time.monotonic()
-            if now - _cb_throttle[0] >= _cb_interval:
-                _cb_throttle[0] = now
-                # Sumar bytes descargados de todos los chunks completados + actual
-                total_done = sum(downloaded_total) + chunk_downloaded - downloaded_total[chunk_idx]
-                downloaded_total[chunk_idx] = chunk_downloaded
-                progress_cb(total_done, expected, 'Descargando video (multi)')
-
-        def _download_chunk(idx: int, start: int, end: int, part_file: str) -> None:
-            """Descarga un chunk individual."""
-            cmd = [
-                'curl', '-L', '-k',
-                '-o', part_file,
-                '--fail',
-                '--connect-timeout', '60',
-                '--max-time', str(_TIMEOUT_CURL),
-                '--header', f'User-Agent: {self.UA}',
-                '--header', f'Referer: {referer}',
-                '--header', f'Origin: {origin}',
-                '--header', 'Accept: */*',
-                '--header', f'Range: bytes={start}-{end}',
-                url,
-            ]
-            chunk_expected = end - start + 1
-            # Reintentar en errores transitorios de red (ej. curl 56 = CURLE_RECV_ERROR)
-            for attempt in range(2):
-                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                deadline = time.monotonic() + _TIMEOUT_CURL
-                try:
-                    while True:
-                        try:
-                            rc = proc.wait(timeout=1)
-                            break
-                        except subprocess.TimeoutExpired:
-                            if time.monotonic() >= deadline:
-                                proc.kill()
-                                proc.wait()
-                                raise subprocess.TimeoutExpired(cmd, _TIMEOUT_CURL)
-                            if progress_cb:
-                                size = os.path.getsize(part_file) if os.path.exists(part_file) else 0
-                                _emit_chunk_progress(idx, size)
-                finally:
-                    if proc.poll() is None:
-                        proc.kill()
-                if rc == 0:
-                    break
-                # 56 = CURLE_RECV_ERROR (transient network error), reintentar una vez
-                if rc == 56 and attempt == 0:
-                    logger.warning(f"Chunk {idx}: curl error 56 (recv failure), reintentando...")
-                    if os.path.exists(part_file):
-                        os.remove(part_file)
-                    time.sleep(1)
-                    continue
-                # 416 = Range Not Satisfiable, no reintentar
-                if rc == 22:  # curl --fail returns 22 for 4xx/5xx
-                    raise subprocess.CalledProcessError(rc, cmd)
-            if rc != 0:
-                raise subprocess.CalledProcessError(rc, cmd)
-
-            # Verificar tamaño del chunk
-            actual = os.path.getsize(part_file) if os.path.exists(part_file) else 0
-            if actual != chunk_expected:
-                raise Exception(f"Chunk {idx} size mismatch: {actual} != {chunk_expected}")
-
-        # Ejecutar chunks en paralelo
-        from concurrent.futures import ThreadPoolExecutor, as_completed
-        try:
-            with ThreadPoolExecutor(max_workers=_MP4UPLOAD_CHUNKS) as executor:
-                futures = {
-                    executor.submit(_download_chunk, i, start, end, part_files[i]): i
-                    for i, (start, end) in enumerate(ranges)
-                }
-                for fut in as_completed(futures):
-                    try:
-                        fut.result()
-                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, Exception) as exc:
-                        # Cancelar futuros pendientes y limpiar
-                        for f in futures:
-                            f.cancel()
-                        for pf in part_files:
-                            if os.path.exists(pf):
-                                os.remove(pf)
-                        logger.warning(f"Mp4upload multipart falló ({exc}), fallback a single-stream")
-                        return self._download_curl(url, filepath, referer, origin, progress_cb, expected)
-        except Exception as exc:
-            for pf in part_files:
-                if os.path.exists(pf):
-                    os.remove(pf)
-            logger.warning(f"Mp4upload multipart error ({exc}), fallback a single-stream")
-            return self._download_curl(url, filepath, referer, origin, progress_cb, expected)
-
-        # Concatenar partes
-        try:
-            with open(filepath, 'wb') as out:
-                for pf in part_files:
-                    with open(pf, 'rb') as f:
-                        shutil.copyfileobj(f, out)
-        finally:
-            for pf in part_files:
-                if os.path.exists(pf):
-                    os.remove(pf)
-
-        # Validar archivo final (magic bytes, tamaño)
-        actual = os.path.getsize(filepath) if os.path.exists(filepath) else 0
-        if expected and actual < expected:
-            logger.warning(f"Archivo final incompleto ({actual}/{expected}), fallback")
-            if os.path.exists(filepath):
-                os.remove(filepath)
-            return self._download_curl(url, filepath, referer, origin, progress_cb, expected)
-
-        if actual < 10240:
-            logger.warning(f"Archivo final demasiado pequeño ({actual} bytes)")
-            if os.path.exists(filepath):
-                os.remove(filepath)
-            raise Exception(f"Descarga inválida: archivo de {actual} bytes no es un video válido")
-
-        try:
-            with open(filepath, 'rb') as f:
-                magic = f.read(12)
-        except (OSError, IOError):
-            raise Exception("No se pudo leer archivo descargado")
-
-        if len(magic) >= 8 and magic[4:8] != b'ftyp':
-            logger.warning(f"Archivo final no es MP4 válido (magic: {magic[:8]!r})")
-            os.remove(filepath)
-            raise Exception("Descarga inválida: el archivo no tiene formato MP4")
-
-        if progress_cb:
-            progress_cb(expected, expected, 'Descargando video (multi)')
-
-        return filepath
-
-    def _resolve_mediafire(self, encoded: str) -> str:
-        """Devuelve la URL directa de descarga de Mediafire."""
-        page_url = self._decode_remote(encoded)
-        logger.debug(f"Mediafire: página remota {page_url}")
-        resp = self._get(page_url)
-        if resp.status_code >= 400:
-            raise Exception(f"Mediafire devolvió HTTP {resp.status_code}")
-        html = resp.text
-
-        m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', html)
-        if m:
-            return m.group(1)
-        m = re.search(r'https://download[^"\']+\.mp4', html)
-        if m:
-            return m.group(0)
-        raise Exception("No se encontró enlace de descarga en Mediafire")
-
-    def _resolve_mp4upload(self, encoded: str) -> str:
-        """Obtiene la URL directa de Mp4upload via yt-dlp.
-
-        El CDN de Mp4upload exige cabeceras Referer/Origin; sin ellas
-        responde HTTP 403. La URL extraída (token de corta vida) se valida
-        con un GET de rango pequeño usando esas cabeceras, porque el CDN no
-        siempre responde a HEAD.
-        """
-        embed_url = self._decode_remote(encoded)
-        logger.debug(f"Mp4upload: embed URL {embed_url}")
-        try:
-            result = subprocess.run(
-                ['yt-dlp', '-g', '--no-warnings',
-                 '--referer', _MP4UPLOAD_REFERER,
-                 '--add-header', f'Origin:{_MP4UPLOAD_ORIGIN}',
-                 embed_url],
-                capture_output=True, text=True, timeout=60, check=False,
-            )
-        except FileNotFoundError:
-            raise Exception("yt-dlp no está instalado")
-
-        if result.returncode != 0:
-            raise Exception(f"yt-dlp falló: {result.stderr.strip()}")
-        url = result.stdout.strip().split('\n')[0]
-        if not url.startswith('http'):
-            raise Exception(f"yt-dlp devolvió URL inválida: {url!r}")
-
-        # Si yt-dlp cayó en el extractor genérico y devolvió la página embed,
-        # no es una URL directa de video (archivo muerto o requiere login).
-        if re.search(r'\.html?($|[?#])', url) or '/embed-' in url:
-            raise Exception(f"Mp4upload: yt-dlp devolvió la página embed, no un video: {url}")
-
-        self._validate_mp4upload_url(url)
-        return url
-
-    def _validate_mp4upload_url(self, url: str) -> None:
-        """Valida que la URL directa del CDN de Mp4upload sirva video.
-
-        Primero intenta un GET con Range (bytes=0-0) enviando Referer/Origin;
-        si el CDN no responde a ese GET, cae en HEAD con las mismas cabeceras.
-        """
-        headers = {
-            **self._headers,
-            'Referer': _MP4UPLOAD_REFERER,
-            'Origin':  _MP4UPLOAD_ORIGIN,
-        }
-        status, ct, cl = 0, '', 0
-        try:
-            with HttpPool.get_session().get(
-                url, headers={**headers, 'Range': 'bytes=0-0'},
-                stream=True, timeout=HTTP_TIMEOUT,
-            ) as resp:
-                status = resp.status_code
-                ct     = resp.headers.get('content-type', '')
-                cr     = resp.headers.get('content-range', '')
-                if 'bytes' in cr:
-                    total = cr.rsplit('/', 1)[-1]
-                    if total.isdigit():
-                        cl = int(total)
-        except Exception as exc:
-            logger.debug(f"Mp4upload: GET con rango no validó URL ({exc}), probando HEAD")
-
-        if status >= 400 or not ct or 'html' in ct:
-            try:
-                head  = self.scraper.head(url, headers=headers, timeout=HTTP_TIMEOUT)
-                status = head.status_code
-                ct     = head.headers.get('content-type', '')
-                cl     = int(head.headers.get('content-length', 0) or 0)
-            except Exception as exc:
-                logger.debug(f"Mp4upload: HEAD tampoco validó URL: {exc}")
-
-        if status >= 400:
-            raise Exception(f"Mp4upload: URL devolvió HTTP {status}")
-        if 'html' in ct:
-            raise Exception("Mp4upload: URL devolvió HTML en vez de video")
-        if cl and cl < 10240:
-            raise Exception(f"Mp4upload: archivo demasiado pequeño ({cl} bytes)")
-
     def _resolve_generic(self, slug: str) -> str:
         """Intenta obtener una URL directa de un servidor genérico (jkplayers)."""
-        candidate = f"https://c1.jkplayers.com/d/{slug}/"
-        rate_limiter.wait(candidate)
-        resp = self.scraper.get(
-            candidate, headers=self._headers, timeout=HTTP_TIMEOUT, allow_redirects=True
-        )
-        final_url = resp.url
-        ct = resp.headers.get('content-type', '')
-        if final_url.endswith('.mp4') and 'video/mp4' in ct:
-            return final_url
-
-        # Buscar enlace mp4 o botón de descarga en la página de destino
-        html = resp.text
-        m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', html)
-        if m:
-            return m.group(1)
-        m = re.search(r'(https?://[^"\']+\.mp4)', html)
-        if m:
-            return m.group(1)
-        raise Exception(f"No se pudo extraer enlace directo para slug {slug!r}")
-
-    def _resolve_mixdrop(self, encoded: str) -> tuple[str, str]:
-        """Resuelve el MP4 directo de Mixdrop y el referer a usar en la descarga.
-
-        El embed guarda la URL en `MDCore.wurl` dentro de un script ofuscado
-        con el packer; se desofusca y se toma el valor de `wurl`.
-        """
-        embed_url = self._decode_remote(encoded)
-        resp = self._get(embed_url)
-        referer = resp.url
-        decoded = _unpack_packed_js(resp.text)
-        for block in decoded:
-            m = re.search(r'MDCore\.wurl\s*=\s*"(//[^"]+)"', block)
-            if m:
-                return 'https:' + m.group(1), referer
-        m = re.search(r'MDCore\.wurl\s*=\s*"(//[^"]+)"', resp.text)
-        if m:
-            return 'https:' + m.group(1), referer
-        raise Exception("No se pudo extraer la URL directa de Mixdrop")
-
-    def _resolve_wish_hls(self, encoded: str) -> tuple[str, str]:
-        """Extrae la URL HLS (m3u8) de los embeds de la familia "wish" (Streamwish/Vidhide).
-
-        La URL real se obtiene desofuscando el packer; se valida con un GET
-        corto (muchos CDN responden 403 sin cabeceras adecuadas o por ASN).
-        """
-        embed_url = self._decode_remote(encoded)
-        resp = self._get(embed_url)
-        referer = resp.url
-        decoded = _unpack_packed_js(resp.text)
-        haystack = '\n'.join(decoded) + '\n' + resp.text
-        # El packer parte las URLs largas con `.split('...')`; se descartan
-        # esas piezas tomando solo URLs completas (sin comillas internas).
-        m = re.search(r'https://[^"\'\\\s]+\.m3u8[^"\'\\\s]*', haystack)
-        if not m:
-            m = re.search(r'https://[^"\'\\\s]+\.txt[^"\'\\\s]*', haystack)
-        if not m:
-            raise Exception("No se pudo extraer URL HLS del embed")
-        hls_url = m.group(0)
-        check = self.scraper.get(
-            hls_url,
-            headers={**self._headers, 'Referer': referer},
-            timeout=HTTP_TIMEOUT,
-            allow_redirects=True,
-        )
-        if check.status_code >= 400:
-            raise Exception(f"El CDN HLS rechazó la petición (HTTP {check.status_code})")
-        return hls_url, referer
-
-    def _download_hls(self, url: str, filepath: str,
-                      referer: str | None = None, progress_cb=None) -> str:
-        """Descarga un stream HLS (m3u8) a MP4 usando ffmpeg."""
-        if not shutil.which('ffmpeg'):
-            raise Exception("ffmpeg no está instalado (requerido para HLS)")
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-        headers = [f'User-Agent: {self.UA}']
-        if referer:
-            headers.append(f'Referer: {referer}')
-        cmd = [
-            'ffmpeg', '-y', '-hide_banner', '-loglevel', 'error', '-nostdin',
-            '-headers', '\r\n'.join(headers) + '\r\n',
-            '-rw_timeout', '30000000',
-            '-i', url,
-            '-c', 'copy', '-bsf:a', 'aac_adtstoasc',
-            filepath,
+        # Probar múltiples dominios proxy por si uno está caído
+        proxy_domains = [
+            'c1.jkplayers.com',
+            'c2.jkplayers.com',
+            'jkplayers.com',
         ]
-        if progress_cb:
-            progress_cb(0, None, 'Descargando HLS')
-        try:
-            subprocess.run(cmd, check=True, timeout=_TIMEOUT_CURL)
-        except subprocess.TimeoutExpired as exc:
-            raise Exception("Timeout descargando HLS") from exc
-        except subprocess.CalledProcessError as exc:
-            raise Exception(f"ffmpeg no pudo descargar el HLS: {exc}") from exc
-        if not os.path.exists(filepath) or os.path.getsize(filepath) < 10240:
-            raise Exception("El archivo HLS descargado no es válido")
-        return filepath
+        last_error = None
+        for domain in proxy_domains:
+            candidate = f"https://{domain}/d/{slug}/"
+            try:
+                rate_limiter.wait(candidate)
+                resp = self.scraper.get(
+                    candidate, headers=self._headers, timeout=HTTP_TIMEOUT, allow_redirects=True
+                )
+                final_url = resp.url
+                ct = resp.headers.get('content-type', '')
+                if final_url.endswith('.mp4') and 'video/mp4' in ct:
+                    return final_url
 
+                # Buscar enlace mp4 o botón de descarga en la página de destino
+                html = resp.text
+                m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', html)
+                if m:
+                    return m.group(1)
+                m = re.search(r'(https?://[^"\']+\.mp4)', html)
+                if m:
+                    return m.group(1)
+            except Exception as exc:
+                last_error = exc
+                logger.debug(f"Generic resolver: {domain} falló para slug {slug}: {exc}")
+                continue
+        raise Exception(f"No se pudo extraer enlace directo para slug {slug!r} (último error: {last_error})")
     # -----------------------------------------------------------------------
     # API pública (sync — llamada por BaseSource.search vía asyncio.to_thread)
     # -----------------------------------------------------------------------
@@ -1105,50 +535,13 @@ class JkanimeSource(HttpClientMixin, BaseSource):
 
             logger.info(f"Jkanime: probando servidor {name!r}")
             try:
-                if name == 'Mediafire' and remote:
-                    direct = self._resolve_mediafire(remote)
-                    return self._download_stream(direct, filepath, progress_cb=progress_cb)
-
-                elif name == 'Mp4upload' and remote:
-                    # El token del CDN expira rápido: re-resolver con URL fresca
-                    # antes de rendirse (curl también valida magic bytes MP4).
-                    for attempt in range(2):
-                        try:
-                            direct = self._resolve_mp4upload(remote)
-                            return self._download_curl_multipart(
-                                direct, filepath,
-                                referer=_MP4UPLOAD_REFERER,
-                                origin=_MP4UPLOAD_ORIGIN,
-                                progress_cb=progress_cb,
-                            )
-                        except Exception as exc:
-                            if attempt == 1:
-                                raise
-                            logger.warning(
-                                f"Mp4upload: intento {attempt + 1} falló ({exc}), "
-                                f"reintentando con token fresco"
-                            )
-                            if os.path.exists(filepath):
-                                os.remove(filepath)
-
-                elif name == 'Mixdrop' and remote:
-                    direct, referer = self._resolve_mixdrop(remote)
-                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
-                    return self._download_curl(direct, filepath,
-                                               referer=referer, origin=origin,
-                                               progress_cb=progress_cb)
-
-                elif name in ('Streamwish', 'Vidhide') and remote:
-                    hls_url, referer = self._resolve_wish_hls(remote)
-                    return self._download_hls(hls_url, filepath, referer=referer,
-                                              progress_cb=progress_cb)
-
+                if remote and self.has_provider(name):
+                    return self.download_video(name, remote, filepath, progress_cb)
                 elif slug:
                     direct = self._resolve_generic(slug)
                     return self._download_stream(direct, filepath,
                                                  referer=self.BASE_URL,
                                                  progress_cb=progress_cb)
-
             except Exception as exc:
                 logger.warning(f"Jkanime: servidor {name!r} falló: {exc}")
                 # Limpiar archivo parcial (vacío o corrupto) antes del siguiente servidor
