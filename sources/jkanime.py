@@ -724,25 +724,38 @@ class JkanimeSource(HttpClientMixin, BaseSource):
 
     def _resolve_generic(self, slug: str) -> str:
         """Intenta obtener una URL directa de un servidor genérico (jkplayers)."""
-        candidate = f"https://c1.jkplayers.com/d/{slug}/"
-        rate_limiter.wait(candidate)
-        resp = self.scraper.get(
-            candidate, headers=self._headers, timeout=HTTP_TIMEOUT, allow_redirects=True
-        )
-        final_url = resp.url
-        ct = resp.headers.get('content-type', '')
-        if final_url.endswith('.mp4') and 'video/mp4' in ct:
-            return final_url
+        # Probar múltiples dominios proxy por si uno está caído
+        proxy_domains = [
+            'c1.jkplayers.com',
+            'c2.jkplayers.com',
+            'jkplayers.com',
+        ]
+        last_error = None
+        for domain in proxy_domains:
+            candidate = f"https://{domain}/d/{slug}/"
+            try:
+                rate_limiter.wait(candidate)
+                resp = self.scraper.get(
+                    candidate, headers=self._headers, timeout=HTTP_TIMEOUT, allow_redirects=True
+                )
+                final_url = resp.url
+                ct = resp.headers.get('content-type', '')
+                if final_url.endswith('.mp4') and 'video/mp4' in ct:
+                    return final_url
 
-        # Buscar enlace mp4 o botón de descarga en la página de destino
-        html = resp.text
-        m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', html)
-        if m:
-            return m.group(1)
-        m = re.search(r'(https?://[^"\']+\.mp4)', html)
-        if m:
-            return m.group(1)
-        raise Exception(f"No se pudo extraer enlace directo para slug {slug!r}")
+                # Buscar enlace mp4 o botón de descarga en la página de destino
+                html = resp.text
+                m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', html)
+                if m:
+                    return m.group(1)
+                m = re.search(r'(https?://[^"\']+\.mp4)', html)
+                if m:
+                    return m.group(1)
+            except Exception as exc:
+                last_error = exc
+                logger.debug(f"Generic resolver: {domain} falló para slug {slug}: {exc}")
+                continue
+        raise Exception(f"No se pudo extraer enlace directo para slug {slug!r} (último error: {last_error})")
 
     def _resolve_mixdrop(self, encoded: str) -> tuple[str, str]:
         """Resuelve el MP4 directo de Mixdrop y el referer a usar en la descarga.
@@ -761,7 +774,132 @@ class JkanimeSource(HttpClientMixin, BaseSource):
         m = re.search(r'MDCore\.wurl\s*=\s*"(//[^"]+)"', resp.text)
         if m:
             return 'https:' + m.group(1), referer
+        # Fallback: buscar URL MP4 directa en el HTML
+        m = re.search(r'(https?://[^"\']+\.mp4[^"\']*)', resp.text)
+        if m:
+            return m.group(1), referer
         raise Exception("No se pudo extraer la URL directa de Mixdrop")
+
+    def _resolve_mega(self, encoded: str) -> tuple[str, str]:
+        """Resuelve el enlace directo de Mega (mega.nz o similar).
+
+        La página embed suele contener un enlace directo o redirección a mega.nz.
+        """
+        embed_url = self._decode_remote(encoded)
+        resp = self._get(embed_url)
+        referer = resp.url
+        # Buscar enlace mega.nz directo
+        m = re.search(r'(https?://mega\.nz/[^"\']+)', resp.text)
+        if m:
+            return m.group(1), referer
+        # Buscar botón de descarga
+        m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', resp.text)
+        if m:
+            return m.group(1), referer
+        # Buscar cualquier enlace que parezca de descarga
+        m = re.search(r'(https?://[^"\']+\.(?:mp4|mkv|avi)[^"\']*)', resp.text)
+        if m:
+            return m.group(1), referer
+        raise Exception("No se pudo extraer enlace directo de Mega")
+
+    def _resolve_voe(self, encoded: str) -> tuple[str, str]:
+        """Resuelve el MP4 directo de VOE (voe.sx).
+
+        El embed usa JavaScript ofuscado; se intenta desofuscar y buscar la URL.
+        """
+        embed_url = self._decode_remote(encoded)
+        resp = self._get(embed_url)
+        referer = resp.url
+        decoded = _unpack_packed_js(resp.text)
+        haystack = '\n'.join(decoded) + '\n' + resp.text
+        # VOE suele tener la URL en formato: "file":"https://..."
+        m = re.search(r'"file"\s*:\s*"(https://[^"]+)"', haystack)
+        if m:
+            url = m.group(1).replace('\\/', '/')
+            return url, referer
+        # Buscar URL MP4 directa
+        m = re.search(r'(https?://[^"\']+\.mp4[^"\']*)', haystack)
+        if m:
+            return m.group(1), referer
+        raise Exception("No se pudo extraer enlace directo de VOE")
+
+    def _resolve_streamtape(self, encoded: str) -> tuple[str, str]:
+        """Resuelve el MP4 directo de Streamtape.
+
+        Streamtape usa un token JS que hay que calcular. El patrón típico es:
+        robotlink = 'https://...' + ('token').substring(1)
+        """
+        embed_url = self._decode_remote(encoded)
+        resp = self._get(embed_url)
+        referer = resp.url
+        # Streamtape: buscar el patrón robotlink
+        m = re.search(r"robotlink\s*=\s*'([^']+)'\s*\+\s*\('([^']+)'\)", resp.text)
+        if m:
+            base = m.group(1)
+            token = m.group(2)[1:]  # substring(1)
+            return base + token, referer
+        # Buscar en JS desofuscado
+        decoded = _unpack_packed_js(resp.text)
+        haystack = '\n'.join(decoded) + '\n' + resp.text
+        m = re.search(r"robotlink\s*=\s*'([^']+)'\s*\+\s*\('([^']+)'\)", haystack)
+        if m:
+            base = m.group(1)
+            token = m.group(2)[1:]
+            return base + token, referer
+        # Fallback: buscar URL MP4 directa
+        m = re.search(r'(https?://[^"\']+\.mp4[^"\']*)', haystack)
+        if m:
+            return m.group(1), referer
+        raise Exception("No se pudo extraer enlace directo de Streamtape")
+
+    def _resolve_filemoon(self, encoded: str) -> tuple[str, str]:
+        """Resuelve el MP4 directo de Filemoon."""
+        embed_url = self._decode_remote(encoded)
+        resp = self._get(embed_url)
+        referer = resp.url
+        # Buscar source src en video tag
+        m = re.search(r'<source[^>]+src="([^"]+)"[^>]*type="video/mp4"', resp.text)
+        if m:
+            return m.group(1), referer
+        # Buscar URL MP4 directa
+        m = re.search(r'(https?://[^"\']+\.mp4[^"\']*)', resp.text)
+        if m:
+            return m.group(1), referer
+        raise Exception("No se pudo extraer enlace directo de Filemoon")
+
+    def _resolve_savefiles(self, encoded: str) -> tuple[str, str]:
+        """Resuelve el enlace directo de SaveFiles."""
+        embed_url = self._decode_remote(encoded)
+        resp = self._get(embed_url)
+        referer = resp.url
+        # Buscar botón de descarga
+        m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', resp.text)
+        if m:
+            return m.group(1), referer
+        # Buscar URL MP4 directa
+        m = re.search(r'(https?://[^"\']+\.mp4[^"\']*)', resp.text)
+        if m:
+            return m.group(1), referer
+        raise Exception("No se pudo extraer enlace directo de SaveFiles")
+
+    def _resolve_1fichier(self, encoded: str) -> tuple[str, str]:
+        """Resuelve el enlace directo de 1Fichier."""
+        embed_url = self._decode_remote(encoded)
+        resp = self._get(embed_url)
+        referer = resp.url
+        # 1Fichier: buscar el enlace de descarga directa
+        m = re.search(r'<a[^>]+id="downloadButton"[^>]+href="([^"]+)"', resp.text)
+        if m:
+            return m.group(1), referer
+        # Buscar en JS: url:"https://..."
+        m = re.search(r'url\s*:\s*"(https://[^"]+)"', resp.text)
+        if m:
+            return m.group(1), referer
+        # Buscar URL MP4 directa
+        m = re.search(r'(https?://[^"\']+\.mp4[^"\']*)', resp.text)
+        if m:
+            return m.group(1), referer
+        raise Exception("No se pudo extraer enlace directo de 1Fichier")
 
     def _resolve_wish_hls(self, encoded: str) -> tuple[str, str]:
         """Extrae la URL HLS (m3u8) de los embeds de la familia "wish" (Streamwish/Vidhide).
@@ -776,20 +914,45 @@ class JkanimeSource(HttpClientMixin, BaseSource):
         haystack = '\n'.join(decoded) + '\n' + resp.text
         # El packer parte las URLs largas con `.split('...')`; se descartan
         # esas piezas tomando solo URLs completas (sin comillas internas).
-        m = re.search(r'https://[^"\'\\\s]+\.m3u8[^"\'\\\s]*', haystack)
-        if not m:
-            m = re.search(r'https://[^"\'\\\s]+\.txt[^"\'\\\s]*', haystack)
-        if not m:
+        patterns = [
+            r'https://[^"\'\\\s]+\.m3u8[^"\'\\\s]*',
+            r'https://[^"\'\\\s]+\.txt[^"\'\\\s]*',
+            r'"file"\s*:\s*"(https://[^"]+\.m3u8[^"]*)"',
+            r'"src"\s*:\s*"(https://[^"]+\.m3u8[^"]*)"',
+            r'source\s*:\s*"(https://[^"]+\.m3u8[^"]*)"',
+            r'playlist\s*:\s*"(https://[^"]+\.m3u8[^"]*)"',
+        ]
+        hls_url = None
+        for pattern in patterns:
+            m = re.search(pattern, haystack)
+            if m:
+                hls_url = m.group(1) if m.groups() else m.group(0)
+                break
+        if not hls_url:
+            # Fallback: buscar cualquier .m3u8 en el HTML original también
+            m = re.search(r'(https?://[^"\']+\.m3u8[^"\']*)', resp.text)
+            if m:
+                hls_url = m.group(1)
+        if not hls_url:
             raise Exception("No se pudo extraer URL HLS del embed")
-        hls_url = m.group(0)
-        check = self.scraper.get(
+        # Validar la URL con HEAD (más ligero que GET)
+        check = self.scraper.head(
             hls_url,
             headers={**self._headers, 'Referer': referer},
             timeout=HTTP_TIMEOUT,
             allow_redirects=True,
         )
         if check.status_code >= 400:
-            raise Exception(f"El CDN HLS rechazó la petición (HTTP {check.status_code})")
+            # Intentar con GET si HEAD falla (algunos CDN no responden a HEAD)
+            check = self.scraper.get(
+                hls_url,
+                headers={**self._headers, 'Referer': referer},
+                timeout=HTTP_TIMEOUT,
+                allow_redirects=True,
+                stream=True,
+            )
+            if check.status_code >= 400:
+                raise Exception(f"El CDN HLS rechazó la petición (HTTP {check.status_code})")
         return hls_url, referer
 
     def _download_hls(self, url: str, filepath: str,
@@ -1134,14 +1297,66 @@ class JkanimeSource(HttpClientMixin, BaseSource):
                 elif name == 'Mixdrop' and remote:
                     direct, referer = self._resolve_mixdrop(remote)
                     origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
-                    return self._download_curl(direct, filepath,
-                                               referer=referer, origin=origin,
-                                               progress_cb=progress_cb)
+                    # Mixdrop a veces falla por timeout: reintentar sin resume y con más tiempo
+                    for attempt in range(3):
+                        try:
+                            return self._download_curl(direct, filepath,
+                                                       referer=referer, origin=origin,
+                                                       progress_cb=progress_cb)
+                        except Exception as exc:
+                            if "timeout" in str(exc).lower() and attempt < 2:
+                                logger.warning(f"Mixdrop: timeout en intento {attempt + 1}, reintentando sin resume...")
+                                if os.path.exists(filepath):
+                                    os.remove(filepath)
+                                continue
+                            raise
 
                 elif name in ('Streamwish', 'Vidhide') and remote:
                     hls_url, referer = self._resolve_wish_hls(remote)
                     return self._download_hls(hls_url, filepath, referer=referer,
                                               progress_cb=progress_cb)
+
+                elif name == 'Mega' and remote:
+                    direct, referer = self._resolve_mega(remote)
+                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
+                    return self._download_curl(direct, filepath,
+                                               referer=referer, origin=origin,
+                                               progress_cb=progress_cb)
+
+                elif name == 'VOE' and remote:
+                    direct, referer = self._resolve_voe(remote)
+                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
+                    return self._download_curl(direct, filepath,
+                                               referer=referer, origin=origin,
+                                               progress_cb=progress_cb)
+
+                elif name == 'Streamtape' and remote:
+                    direct, referer = self._resolve_streamtape(remote)
+                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
+                    return self._download_curl(direct, filepath,
+                                               referer=referer, origin=origin,
+                                               progress_cb=progress_cb)
+
+                elif name == 'Filemoon' and remote:
+                    direct, referer = self._resolve_filemoon(remote)
+                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
+                    return self._download_curl(direct, filepath,
+                                               referer=referer, origin=origin,
+                                               progress_cb=progress_cb)
+
+                elif name == 'SaveFiles' and remote:
+                    direct, referer = self._resolve_savefiles(remote)
+                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
+                    return self._download_curl(direct, filepath,
+                                               referer=referer, origin=origin,
+                                               progress_cb=progress_cb)
+
+                elif name == '1Fichier' and remote:
+                    direct, referer = self._resolve_1fichier(remote)
+                    origin = f"{urlsplit(referer).scheme}://{urlsplit(referer).netloc}"
+                    return self._download_curl(direct, filepath,
+                                               referer=referer, origin=origin,
+                                               progress_cb=progress_cb)
 
                 elif slug:
                     direct = self._resolve_generic(slug)
