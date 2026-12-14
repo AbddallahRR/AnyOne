@@ -4,10 +4,9 @@
 (function () {
   'use strict';
 
-  const tabLibrary = document.getElementById('tab-library');
-  const section    = document.getElementById('updates-section');
+  const section = document.getElementById('updates-section');
 
-  // ── Badge global de novedades ─────────────────────────────────────────
+  // ── Badge global de novedades (solo en el icono de Actividad) ─────────
   let _lastUpdatesData = null;
   let _lastHtml        = null;
 
@@ -16,34 +15,7 @@
       const data = await api.get('/api/library/updates');
       const total = data.total || 0;
 
-      const oldBadge = tabLibrary.querySelector('.update-badge-global');
-      if (oldBadge) oldBadge.remove();
-
       _lastUpdatesData = (total > 0) ? data : null;
-      window.setActivityUpdatesBadge?.(total);
-
-      if (total > 0) {
-        const badge = document.createElement('span');
-        badge.className = 'update-badge-global';
-        badge.textContent = total > 99 ? '99+' : total;
-        badge.title = `${total} serie${total !== 1 ? 's' : ''} con capítulos nuevos`;
-        Object.assign(badge.style, {
-          position: 'absolute',
-          top: '-5px',
-          left: '26px',
-          background: 'var(--accent)',
-          color: '#fff',
-          fontSize: '9px',
-          fontWeight: '700',
-          borderRadius: '999px',
-          padding: '1px 5px',
-          lineHeight: '1.5',
-          pointerEvents: 'none',
-          zIndex: '5',
-        });
-        tabLibrary.style.position = 'relative';
-        tabLibrary.appendChild(badge);
-      }
     } catch (err) {
       console.warn('fetchUpdatesBadge:', err);
     }
@@ -86,6 +58,10 @@
     // terminada) no se repite como notificación.
     const hidden  = window.ActivityPanel?.queueKeys?.() || new Set();
     const visible = series.filter(s => !hidden.has(_seriesKey(s)));
+
+    // Badge de Actividad: solo las novedades visibles (las de series que ya
+    // están en el panel de descargas las cuenta queue-indicator).
+    window.setActivityUpdatesBadge?.(visible.length);
 
     let bodyContent = visible.map(_buildItemHtml).join('');
     if (!bodyContent && hidden.size === 0) {

@@ -289,11 +289,20 @@
     const failed    = (data.queue    || []).filter(j => j.status === 'failed');
     const completed = data.completed || [];
 
+    // Tarjetas de descargas terminadas visibles en el panel (una por serie,
+    // ocultando las que ya tienen una descarga en curso/cola).
+    const jobs            = [...active, ...pending, ...failed];
+    const groups          = groupBySeries(jobs);
+    const activeKeys      = new Set(groups.map(g => seriesKey(g[0])));
+    const completedGroups = groupBySeries(completed)
+      .filter(g => !activeKeys.has(seriesKey(g[0])));
+
     const hasActivity = active.length > 0 || pending.length > 0;
     const label       = document.getElementById('qi-label');
     const countBadge  = document.getElementById('qi-count');
 
-    updateButtonBadge(active.length + pending.length);
+    // Badge: trabajos en curso/cola + tarjetas de descargas terminadas sin descartar.
+    updateButtonBadge(active.length + pending.length + completedGroups.length);
 
     if (active.length > 0) {
       const best = active.reduce((a, b) => (a.progress > b.progress ? a : b), active[0]);
@@ -317,15 +326,9 @@
 
     const listDiv = document.getElementById('qi-list');
     if (listDiv) {
-      const jobs   = [...active, ...pending, ...failed];
-      const groups = groupBySeries(jobs);
-      const activeKeys = new Set(groups.map(g => seriesKey(g[0])));
-
       // Una serie con descarga en curso/cola no repite su tarjeta de
       // descarga terminada ni su notificación de capítulos nuevos.
       const latest = groups.slice(0, 5);
-      const completedGroups = groupBySeries(completed)
-        .filter(g => !activeKeys.has(seriesKey(g[0])));
 
       const html =
         latest.map(buildSeriesHtml).join('') +

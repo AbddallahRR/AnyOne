@@ -247,17 +247,18 @@
   right: 2px;
   background: var(--accent, #c46bff);
   color: #fff;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   border-radius: 999px;
-  min-width: 14px;
-  height: 14px;
-  line-height: 14px;
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
   text-align: center;
-  padding: 0 3px;
+  padding: 0 5px;
   pointer-events: none;
 }
-#nav-activity .dl-badge { left: auto; right: -2px; top: -2px; }
+/* Sidebar: esquina inferior derecha del icono de Actividad. */
+#nav-activity .dl-badge { left: auto; right: 10px; top: auto; bottom: 5px; }
 
 @media (max-width: 640px) {
   #qi-indicator { right: 10px; }
