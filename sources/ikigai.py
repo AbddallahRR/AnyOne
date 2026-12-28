@@ -309,7 +309,7 @@ class IkigaiSource(HttpClientMixin, BaseSource):
                 break
 
             soup       = BeautifulSoup(html, 'html.parser')
-            chap_items = soup.select('li.w-full a[href*="/capitulo/"]')
+            chap_items = soup.select('ul.grid li.min-w-0 a[href*="/capitulo/"]')
             if not chap_items:
                 break
 
@@ -327,7 +327,7 @@ class IkigaiSource(HttpClientMixin, BaseSource):
                     if m:
                         num = m.group(1)
                 if num == chap_id:
-                    text = a.get_text(strip=True)
+                    text = a.get_text(' ', strip=True)
                     m    = re.search(r'(\d+(?:\.\d+)?)', text)
                     if m:
                         num = m.group(1)
